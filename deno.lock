@@ -1,0 +1,26 @@
+{
+  "version": "5",
+  "remote": {
+    "https://esm.sh/@supabase/supabase-js@2.47.10": "8352fea62a92ad2fef32bc6a1aa529a5d2da0c939819f41767dd1480f0f30d70"
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@supabase/supabase-js@^2.47.10",
+        "npm:@types/node@^22.10.2",
+        "npm:@types/react-dom@^18.3.1",
+        "npm:@types/react@^18.3.12",
+        "npm:@vitejs/plugin-react@^4.3.4",
+        "npm:electron-builder@^25.1.8",
+        "npm:electron-vite@^2.3.0",
+        "npm:electron@^33.4.11",
+        "npm:react-dom@^18.3.1",
+        "npm:react@^18.3.1",
+        "npm:recharts@^2.15.0",
+        "npm:typescript@^5.7.2",
+        "npm:vite@^5.4.11",
+        "npm:vitest@^2.1.8"
+      ]
+    }
+  }
+}
