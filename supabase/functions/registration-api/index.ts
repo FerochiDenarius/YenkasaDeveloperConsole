@@ -70,12 +70,34 @@ async function telemetry(request: Request, payload: any) {
   const { data: installation } = await supabase.from('registered_installations').select('id,application_id,company_id,branch_id').eq('id', credential.installation_id).single();
   if (!installation) return json({ error: 'installation not found' }, 404);
   const eventType = String(payload.event_type);
-  const eventPayload = payload.payload || {};
-  await supabase.from('telemetry_events').insert({ event_id: eventId, event_type: eventType, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, installation_id: installation.id, payload: eventPayload });
+  // The SDK sends an event envelope whose business data is nested inside
+  // payload.payload. Older clients may send the business data directly, so
+  // accept both shapes while always storing the normalized event payload.
+  const envelope = payload.payload && typeof payload.payload === 'object' ? payload.payload : {};
+  const eventPayload = envelope.payload && typeof envelope.payload === 'object' ? envelope.payload : envelope;
+  const applicationVersion = envelope.application_version || eventPayload.application_version || null;
+  if (eventType === 'COMPANY_REGISTER' || eventType === 'COMPANY_UPDATE') {
+    const sourceCompanyId = String(eventPayload.source_company_id || '').trim();
+    const companyName = String(eventPayload.company_name || '').trim();
+    if (!sourceCompanyId || !companyName) return json({ error: 'company identity is required' }, 400);
+    const { data: companyApp } = await supabase.from('company_applications').select('company_id').eq('company_id', installation.company_id).eq('application_id', installation.application_id).eq('source_company_id', sourceCompanyId).maybeSingle();
+    if (!companyApp) return json({ error: 'company identity is not authorized for this installation' }, 403);
+    const { error } = await supabase.from('registered_companies').update({ company_name: companyName, country: eventPayload.country || null, industry: eventPayload.industry || null, contact_email: eventPayload.contact_email || null, updated_at: new Date().toISOString() }).eq('id', installation.company_id);
+    if (error) return json({ error: 'company update could not be saved' }, 400);
+  }
+  if (eventType === 'BRANCH_REGISTER' || eventType === 'BRANCH_UPDATE') {
+    const sourceBranchId = String(eventPayload.source_branch_id || '').trim();
+    const branchName = String(eventPayload.branch_name || eventPayload.branch_code || '').trim();
+    if (!sourceBranchId || !branchName) return json({ error: 'branch identity is required' }, 400);
+    const { data: branch, error } = await supabase.from('registered_branches').upsert({ company_id: installation.company_id, branch_key: sourceBranchId, branch_name: branchName, updated_at: new Date().toISOString() }, { onConflict: 'company_id,branch_key' }).select('id').single();
+    if (error || !branch) return json({ error: 'branch update could not be saved' }, 400);
+    const { error: installationError } = await supabase.from('registered_installations').update({ branch_id: branch.id, last_metadata_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', installation.id).eq('company_id', installation.company_id);
+    if (installationError) return json({ error: 'installation branch association could not be saved' }, 400);
+  }
   if (eventType === 'HEARTBEAT') {
     const receivedAt = new Date().toISOString();
     const installationUpdate: Record<string, unknown> = {
-      version: payload.application_version || null,
+      version: applicationVersion,
       operating_system: eventPayload.operating_system || eventPayload.platform || null,
       operating_system_version: eventPayload.operating_system_version || eventPayload.platform_version || null,
       system_architecture: eventPayload.architecture || null,
@@ -88,8 +110,8 @@ async function telemetry(request: Request, payload: any) {
       if (branch?.id) installationUpdate.branch_id = branch.id;
     }
     await supabase.from('registered_installations').update(installationUpdate).eq('id', installation.id);
-    await supabase.from('installation_heartbeats').upsert({ installation_id: installation.id, last_seen_at: receivedAt, application_version: payload.application_version, platform: eventPayload.platform || null, health_status: eventPayload.health || 'OK' });
-    await supabase.from('installation_heartbeat_history').insert({ installation_id: installation.id, received_at: receivedAt, application_version: payload.application_version || null, platform: eventPayload.platform || null, health_status: eventPayload.health || 'OK' });
+    await supabase.from('installation_heartbeats').upsert({ installation_id: installation.id, last_seen_at: receivedAt, application_version: applicationVersion, platform: eventPayload.platform || null, health_status: eventPayload.health || 'OK' });
+    await supabase.from('installation_heartbeat_history').insert({ installation_id: installation.id, received_at: receivedAt, application_version: applicationVersion, platform: eventPayload.platform || null, health_status: eventPayload.health || 'OK' });
     await supabase.from('installation_heartbeat_history').delete().eq('installation_id', installation.id).lt('received_at', new Date(Date.now() - heartbeatRetentionMs).toISOString());
   }
   if (eventType === 'FEEDBACK' || eventType === 'ERROR') {
@@ -110,13 +132,15 @@ async function telemetry(request: Request, payload: any) {
       reporting_user_id: eventPayload.reporting_user_id || null,
       reporting_user_name: eventPayload.reporting_user_name || null,
       reporting_user_role: eventPayload.reporting_user_role || null,
-      application_version: eventPayload.application_version || payload.application_version || null,
+      application_version: eventPayload.application_version || applicationVersion,
       device_metadata: eventPayload.device_metadata || {},
       error_code: eventPayload.error_code || null,
       application_module: eventPayload.application_module || eventPayload.component || null,
       source_event_id: eventPayload.source_event_id || eventId,
     }, { onConflict: 'source_event_id' });
   }
+  const { error: eventError } = await supabase.from('telemetry_events').insert({ event_id: eventId, event_type: eventType, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, installation_id: installation.id, payload: eventPayload });
+  if (eventError && !String(eventError.message || '').toLowerCase().includes('duplicate')) return json({ error: 'telemetry event could not be saved' }, 400);
   await supabase.from('registration_credentials').update({ last_used_at: new Date().toISOString() }).eq('id', credential.id);
   return json({ accepted: true, duplicate: false });
 }
