@@ -70,7 +70,7 @@ def body(report: str) -> str:
     <h2>Outstanding issues</h2>
     <p>Live BusinessSuite central submission, private screenshot storage, full customer My Feedback conversation UI, Windows packaged execution, and cloud synchronization after reconnection remain pending unless explicitly marked executed above. The full BuilderStock suite has one order-dependent device test failure caused by the shared test installation identity; the same test passes in isolation.</p>
     <h2>Git</h2>
-    <p>Repository commit references are recorded in the delivery handoff after the independent commits are created. No secrets or customer credentials are included in this report.</p>
+    <p>Validated implementation commits: Developer Console <b>a9cebfc</b>; YenkasaBuildersStock <b>3c6249d</b>; YenkasaBusinessSuite <b>b902098</b>; YenkasaTelemetrySDK <b>e156ac5</b>. No secrets or customer credentials are included in this report.</p>
     """
 
 
