@@ -17,6 +17,7 @@ function Icon({ name }: IconProps) {
 
 const initialFilters: InstallationFilters = { search: '', applicationKey: 'all', companyId: 'all', branchId: 'all', platform: 'all', version: 'all', connectivity: 'all', updateStatus: 'all', page: 1, pageSize: 8 };
 const label = (value: string) => value.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, char => char.toUpperCase());
+function userFacingError(value: unknown, fallback: string): string { const raw = value instanceof Error ? value.message : String(value || ''); const remoteError = raw.match(/Error invoking remote method '[^']+': Error:\s*(.*)$/s); return (remoteError?.[1] || raw).replace(/^Error:\s*/i, '').trim() || fallback; }
 
 export function InstallationsView() {
   const [filters, setFilters] = useState(initialFilters);
@@ -25,9 +26,9 @@ export function InstallationsView() {
   const [details, setDetails] = useState<InstallationDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const load = async (next = filters) => { setLoading(true); setError(''); try { setData(await window.developerConsole.loadInstallations(next)); } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to load installations.'); } finally { setLoading(false); } };
+  const load = async (next = filters) => { setLoading(true); setError(''); try { setData(await window.developerConsole.loadInstallations(next)); } catch (caught) { setError(userFacingError(caught, 'Unable to load installations.')); } finally { setLoading(false); } };
   useEffect(() => { void load(); }, [filters.search, filters.applicationKey, filters.companyId, filters.branchId, filters.platform, filters.version, filters.connectivity, filters.updateStatus, filters.page]);
-  useEffect(() => { if (!selected) { setDetails(null); return; } setError(''); void window.developerConsole.loadInstallationDetails(selected).then(setDetails).catch(caught => setError(caught instanceof Error ? caught.message : 'Unable to load device details.')); }, [selected]);
+  useEffect(() => { if (!selected) { setDetails(null); return; } setError(''); void window.developerConsole.loadInstallationDetails(selected).then(setDetails).catch(caught => setError(userFacingError(caught, 'Unable to load device details.'))); }, [selected]);
   const rows = data?.rows || [];
   const companies = useMemo(() => Array.from(new Map(rows.filter(row => row.companyId).map(row => [row.companyId, row.companyName])).entries()), [rows]);
   const branches = useMemo(() => Array.from(new Map(rows.filter(row => row.branchId).map(row => [row.branchId, row.branchName])).entries()), [rows]);

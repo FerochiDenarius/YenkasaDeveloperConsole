@@ -4,7 +4,7 @@ interface Window {
     getConfig: () => Promise<{ configured: boolean; projectUrl?: string; savedAt?: string }>;
     testConfig: (payload: { projectUrl: string; publishableKey: string }) => Promise<{ ok: boolean; projectUrl: string }>;
     saveConfig: (payload: { projectUrl: string; publishableKey: string }) => Promise<{ configured: boolean; projectUrl: string; savedAt: string }>;
-    signIn: (payload: { email: string; password: string }) => Promise<{ user: { id: string; email?: string; displayName?: string } }>;
+    signIn: (payload: { identifier: string; password: string }) => Promise<{ user: { id: string; email?: string; username?: string; displayName?: string } }>;
     signOut: () => Promise<{ ok: boolean }>;
     session: () => Promise<{ authenticated: boolean; user?: { id: string; email?: string } }>;
     resetPassword: (email: string) => Promise<{ ok: boolean }>;

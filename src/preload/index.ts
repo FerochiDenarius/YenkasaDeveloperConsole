@@ -8,7 +8,7 @@ contextBridge.exposeInMainWorld('developerConsole', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   testConfig: (payload: { projectUrl: string; publishableKey: string }) => ipcRenderer.invoke('config:test', payload),
   saveConfig: (payload: { projectUrl: string; publishableKey: string }) => ipcRenderer.invoke('config:save', payload),
-  signIn: (payload: { email: string; password: string }) => ipcRenderer.invoke('auth:sign-in', payload),
+  signIn: (payload: { identifier: string; password: string }) => ipcRenderer.invoke('auth:sign-in', payload),
   signOut: () => ipcRenderer.invoke('auth:sign-out'),
   session: () => ipcRenderer.invoke('auth:session'),
   resetPassword: (email: string) => ipcRenderer.invoke('auth:reset-password', email),

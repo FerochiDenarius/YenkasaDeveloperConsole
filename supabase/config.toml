@@ -1,2 +1,5 @@
 [functions.registration-api]
 verify_jwt = false
+
+[functions.developer-login]
+verify_jwt = false

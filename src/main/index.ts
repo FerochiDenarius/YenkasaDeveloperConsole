@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron';
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
+import WebSocket from 'ws';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isValidSupabaseUrl, normalizeSupabaseUrl } from '../shared/validation';
@@ -43,6 +44,7 @@ function getClient(): SupabaseClient {
   if (!config) throw new Error('Configure the Supabase database before signing in.');
   client = createClient(config.projectUrl, decryptKey(config), {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    realtime: { transport: WebSocket as unknown as typeof globalThis.WebSocket },
   });
   return client;
 }
@@ -69,6 +71,30 @@ function saveConfig(projectUrl: string, publishableKey: string): PublicConfig {
 function publicConfig(): PublicConfig {
   const config = readConfig();
   return config ? { configured: true, projectUrl: config.projectUrl, savedAt: config.savedAt } : { configured: false };
+}
+
+function friendlyAuthError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const normalized = message.toLowerCase();
+  if (normalized.includes('websocket') || normalized.includes('native websocket')) {
+    return 'The sign-in service could not start. Please restart the Developer Console and try again.';
+  }
+  if (normalized.includes('invalid login credentials') || normalized.includes('invalid developer credentials') || normalized.includes('invalid_credentials')) {
+    return 'The username/email or password is incorrect.';
+  }
+  if (normalized.includes('pgrst205') || normalized.includes('developer_profiles') || normalized.includes('database has not been initialized')) {
+    return 'The Developer Console database is not initialized yet. Apply the Developer Console migrations, then try again.';
+  }
+  if (normalized.includes('email not confirmed')) {
+    return 'Please confirm the developer account email before signing in.';
+  }
+  if (normalized.includes('failed to fetch') || normalized.includes('fetch failed') || normalized.includes('network') || normalized.includes('enotfound') || normalized.includes('econnrefused')) {
+    return 'The Developer Console could not reach the database. Check your internet connection and database configuration.';
+  }
+  if (normalized.includes('functions/v1/developer-login') && normalized.includes('404')) {
+    return 'Username sign-in is not enabled on this database yet. Apply the latest Developer Console database migration and deploy the username login function.';
+  }
+  return message.replace(/^Error:\s*/i, '').trim() || 'Sign-in failed. Check your details and try again.';
 }
 
 function writeEncryptedSession(session: Session) {
@@ -99,12 +125,42 @@ async function restoreSession() {
   } catch { clearSession(); }
 }
 
-async function authenticate(email: string, password: string) {
+async function authenticate(identifier: string, password: string) {
   const supabase = getClient();
-  const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+  const normalizedIdentifier = identifier.trim();
+  let data: { session: Session | null; user: User | null } = { session: null, user: null };
+  let error: { message?: string } | null = null;
+  if (normalizedIdentifier.includes('@')) {
+    const result = await supabase.auth.signInWithPassword({ email: normalizedIdentifier, password });
+    data = result.data;
+    error = result.error;
+  } else {
+    const config = readConfig();
+    if (!config) throw new Error('Configure the Supabase database before signing in.');
+    const key = decryptKey(config);
+    const response = await fetch(`${config.projectUrl}/functions/v1/developer-login`, {
+      method: 'POST',
+      headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: normalizedIdentifier, password }),
+    });
+    const body = await response.json().catch(() => ({})) as { error?: string; session?: Session; user?: User };
+    if (!response.ok) {
+      if (response.status === 404) throw new Error('Username sign-in is not enabled on this database yet.');
+      if (response.status === 401) throw new Error('The username or password is incorrect.');
+      if (response.status >= 500) throw new Error('The username sign-in service is temporarily unavailable. Please try again later.');
+      throw new Error(body.error || 'We could not sign you in. Please check your details and try again.');
+    }
+    if (!body.session || !body.user) throw new Error('We could not complete sign-in. Please try again.');
+    data = { session: body.session, user: body.user };
+  }
   if (error || !data.user || !data.session) throw new Error(error?.message || 'Unable to sign in.');
   const { data: profile, error: profileError } = await supabase.from('developer_profiles').select('id, display_name, is_active').eq('id', data.user.id).maybeSingle();
-  if (profileError) throw new Error('Developer authorization could not be checked.');
+    if (profileError) {
+      if (profileError.message.toLowerCase().includes('developer_profiles') || profileError.message.toLowerCase().includes('schema cache')) {
+        throw new Error('The Developer Console database is not initialized yet. Apply the Developer Console migrations, then try again.');
+      }
+      throw new Error('We could not verify your developer access. Please try again.');
+    }
   if (!profile || !profile.is_active) {
     await supabase.auth.signOut();
     throw new Error('This account is not authorized for the Developer Console.');
@@ -123,7 +179,13 @@ function registerIpc() {
     await testConnection(payload.projectUrl, payload.publishableKey);
     return saveConfig(payload.projectUrl, payload.publishableKey);
   });
-  ipcMain.handle('auth:sign-in', (_event, payload: { email: string; password: string }) => authenticate(payload.email, payload.password));
+  ipcMain.handle('auth:sign-in', async (_event, payload: { identifier: string; password: string }) => {
+    try {
+      return await authenticate(payload.identifier, payload.password);
+    } catch (error) {
+      throw new Error(friendlyAuthError(error));
+    }
+  });
   ipcMain.handle('auth:sign-out', async () => { if (client) await client.auth.signOut(); clearSession(); return { ok: true }; });
   ipcMain.handle('auth:session', () => currentUser ? { authenticated: true, user: { id: currentUser.id, email: currentUser.email } } : { authenticated: false });
   ipcMain.handle('auth:reset-password', async (_event, email: string) => {
