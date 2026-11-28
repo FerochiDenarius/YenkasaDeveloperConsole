@@ -4,7 +4,14 @@ const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPAB
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const sha256 = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))).map(v => v.toString(16).padStart(2, '0')).join('');
 const randomSecret = () => `${crypto.randomUUID()}-${crypto.randomUUID()}`;
-const bodyLimit = 256 * 1024;
+const bodyLimit = 8 * 1024 * 1024;
+const heartbeatRetentionMs = 90 * 24 * 60 * 60 * 1000;
+
+async function rateLimit(installationId: string, bucket: string) {
+  const { data, error } = await supabase.rpc('consume_telemetry_rate_limit', { p_key: `${bucket}:${installationId}`, p_limit: 180, p_window_seconds: 60 });
+  if (error) return true;
+  return data !== false;
+}
 
 async function requestBody(request: Request) {
   const length = Number(request.headers.get('content-length') || 0);
@@ -57,6 +64,7 @@ async function telemetry(request: Request, payload: any) {
   if (!installationKey || !eventId || !payload?.event_type) return json({ error: 'missing authentication or event id' }, 400);
   const { data: credential } = await supabase.from('registration_credentials').select('id,installation_id,revoked_at,expires_at').eq('credential_hash', await sha256(installationKey)).maybeSingle();
   if (!credential || credential.revoked_at || (credential.expires_at && new Date(credential.expires_at) <= new Date())) return json({ error: 'invalid installation credential' }, 401);
+  if (!await rateLimit(credential.installation_id, 'telemetry')) return json({ error: 'Too many telemetry requests. Please retry shortly.' }, 429);
   const duplicate = await supabase.from('telemetry_events').select('id').eq('event_id', eventId).maybeSingle();
   if (duplicate.data) return json({ accepted: true, duplicate: true });
   const { data: installation } = await supabase.from('registered_installations').select('id,application_id,company_id,branch_id').eq('id', credential.installation_id).single();
@@ -66,8 +74,23 @@ async function telemetry(request: Request, payload: any) {
   await supabase.from('telemetry_events').insert({ event_id: eventId, event_type: eventType, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, installation_id: installation.id, payload: eventPayload });
   if (eventType === 'HEARTBEAT') {
     const receivedAt = new Date().toISOString();
+    const installationUpdate: Record<string, unknown> = {
+      version: payload.application_version || null,
+      operating_system: eventPayload.operating_system || eventPayload.platform || null,
+      operating_system_version: eventPayload.operating_system_version || eventPayload.platform_version || null,
+      system_architecture: eventPayload.architecture || null,
+      device_hostname: eventPayload.hostname || null,
+      last_metadata_at: receivedAt,
+      last_seen_at: receivedAt,
+    };
+    if (eventPayload.branch_id) {
+      const { data: branch } = await supabase.from('registered_branches').select('id').eq('company_id', installation.company_id).eq('branch_key', String(eventPayload.branch_id)).maybeSingle();
+      if (branch?.id) installationUpdate.branch_id = branch.id;
+    }
+    await supabase.from('registered_installations').update(installationUpdate).eq('id', installation.id);
     await supabase.from('installation_heartbeats').upsert({ installation_id: installation.id, last_seen_at: receivedAt, application_version: payload.application_version, platform: eventPayload.platform || null, health_status: eventPayload.health || 'OK' });
     await supabase.from('installation_heartbeat_history').insert({ installation_id: installation.id, received_at: receivedAt, application_version: payload.application_version || null, platform: eventPayload.platform || null, health_status: eventPayload.health || 'OK' });
+    await supabase.from('installation_heartbeat_history').delete().eq('installation_id', installation.id).lt('received_at', new Date(Date.now() - heartbeatRetentionMs).toISOString());
   }
   if (eventType === 'FEEDBACK' || eventType === 'ERROR') {
     const severity = eventPayload.severity || 'LOW';
@@ -104,12 +127,16 @@ async function feedback(request: Request, payload: any) {
   if (!installationKey || !eventId || !payload?.event_type) return json({ error: 'missing authentication or event id' }, 400);
   const { data: credential } = await supabase.from('registration_credentials').select('id,installation_id,revoked_at,expires_at').eq('credential_hash', await sha256(installationKey)).maybeSingle();
   if (!credential || credential.revoked_at || (credential.expires_at && new Date(credential.expires_at) <= new Date())) return json({ error: 'invalid installation credential' }, 401);
+  if (!await rateLimit(credential.installation_id, 'feedback')) return json({ error: 'Too many feedback requests. Please retry shortly.' }, 429);
   const { data: installation } = await supabase.from('registered_installations').select('id,application_id,company_id,branch_id').eq('id', credential.installation_id).single();
   if (!installation) return json({ error: 'installation not found' }, 404);
   const value = payload.payload?.payload || payload.payload || {};
+  const { data: processedEvent } = await supabase.from('telemetry_events').select('id').eq('event_id', eventId).maybeSingle();
+  if (processedEvent) return json({ accepted: true, duplicate: true });
   if (payload.event_type === 'FEEDBACK_REPLY') {
-    const { data: report } = await supabase.from('feedback_reports').select('id').eq('id', value.report_id).eq('company_id', installation.company_id).eq('installation_id', installation.id).maybeSingle();
+    const { data: report } = await supabase.from('feedback_reports').select('id,reporting_user_id').eq('id', value.report_id).eq('company_id', installation.company_id).eq('installation_id', installation.id).maybeSingle();
     if (!report) return json({ error: 'report is not available for this installation' }, 403);
+    if (!value.author_id || value.author_id !== report.reporting_user_id) return json({ error: 'report is not available for this user' }, 403);
     const { data: message, error } = await supabase.from('feedback_messages').insert({ report_id: report.id, author_type: 'CUSTOMER', author_id: value.author_id || null, author_name: value.author_name || null, message: String(value.message || '').trim() }).select('id').single();
     if (error) return json({ error: 'response could not be saved' }, 400);
     await supabase.from('telemetry_events').upsert({ event_id: eventId, event_type: payload.event_type, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, installation_id: installation.id, payload: value }, { onConflict: 'event_id' });
@@ -122,6 +149,42 @@ async function feedback(request: Request, payload: any) {
     if (!report) return json({ error: 'message is not available for this installation' }, 403);
     await supabase.from('feedback_delivery_receipts').upsert({ message_id: message.id, recipient_id: value.recipient_id || installation.id, delivered_at: value.delivered_at || new Date().toISOString(), read_at: value.read_at || null }, { onConflict: 'message_id,recipient_id' });
     return json({ accepted: true });
+  }
+  if (payload.event_type === 'FEEDBACK_SYNC') {
+    const reportingUserId = String(value.reporting_user_id || '').trim();
+    if (!reportingUserId) return json({ error: 'reporting user is required' }, 400);
+    const query = supabase.from('feedback_reports').select('id,report_reference,title,description,category,priority,status,submitted_at,updated_at,resolution_summary,fixed_version,workaround,application_version,device_metadata').eq('company_id', installation.company_id).eq('installation_id', installation.id).eq('reporting_user_id', reportingUserId).order('submitted_at', { ascending: false }).limit(50);
+    const { data: reports, error } = await query;
+    if (error) return json({ error: 'feedback could not be loaded' }, 400);
+    const result = [];
+    for (const report of reports || []) {
+      const { data: messages } = await supabase.from('feedback_messages').select('id,author_type,author_id,author_name,message,created_at').eq('report_id', report.id).order('created_at', { ascending: true });
+      const { data: attachments } = await supabase.from('feedback_attachments').select('id,file_name,content_type,file_size,storage_path,created_at').eq('report_id', report.id).order('created_at', { ascending: true });
+      const safeAttachments = [];
+      for (const attachment of attachments || []) {
+        const signed = await supabase.storage.from('feedback-attachments').createSignedUrl(attachment.storage_path, 600);
+        safeAttachments.push({ id: attachment.id, fileName: attachment.file_name, contentType: attachment.content_type, fileSize: attachment.file_size, createdAt: attachment.created_at, signedUrl: signed.data?.signedUrl || null });
+      }
+      result.push({ id: report.id, reference: report.report_reference, title: report.title, description: report.description, category: report.category, priority: report.priority, status: report.status, submittedAt: report.submitted_at, updatedAt: report.updated_at, resolutionSummary: report.resolution_summary, fixedVersion: report.fixed_version, workaround: report.workaround, applicationVersion: report.application_version, deviceMetadata: report.device_metadata, messages: messages || [], attachments: safeAttachments });
+    }
+    return json({ reports: result });
+  }
+  if (payload.event_type === 'FEEDBACK_ATTACHMENT') {
+    const reportId = String(value.report_id || '').trim();
+    const fileName = String(value.file_name || '').trim();
+    const contentType = String(value.content_type || '').toLowerCase();
+    const encoded = String(value.data_base64 || '');
+    if (!reportId || !fileName || !['image/png', 'image/jpeg', 'image/webp'].includes(contentType) || !encoded || encoded.length > 7 * 1024 * 1024) return json({ error: 'invalid feedback attachment' }, 400);
+    const { data: report } = await supabase.from('feedback_reports').select('id,company_id,installation_id').or(`id.eq.${reportId},source_event_id.eq.${reportId}`).eq('company_id', installation.company_id).eq('installation_id', installation.id).maybeSingle();
+    if (!report) return json({ error: 'report is not available for this installation' }, 403);
+    const binary = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+    if (binary.length === 0 || binary.length > 5 * 1024 * 1024) return json({ error: 'attachment must be 5 MB or smaller' }, 400);
+    const storagePath = `${installation.company_id}/${installation.id}/${report.id}/${crypto.randomUUID()}-${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const upload = await supabase.storage.from('feedback-attachments').upload(storagePath, binary, { contentType, upsert: false });
+    if (upload.error) return json({ error: 'attachment could not be stored' }, 400);
+    const { data: attachment, error } = await supabase.from('feedback_attachments').insert({ report_id: report.id, storage_path: storagePath, file_name: fileName, content_type: contentType, file_size: binary.length }).select('id').single();
+    if (error) return json({ error: 'attachment record could not be saved' }, 400);
+    return json({ accepted: true, attachment_id: attachment.id });
   }
   if (payload.event_type !== 'FEEDBACK') return json({ error: 'unsupported feedback event' }, 400);
   const severity = value.severity || 'LOW';
@@ -147,5 +210,5 @@ Deno.serve(async (request) => {
     if (path.endsWith('/v1/feedback')) return await feedback(request, payload);
     if (path.endsWith('/v1/telemetry')) return await telemetry(request, payload);
     return json({ error: 'not found' }, 404);
-  } catch (error) { return json({ error: error instanceof Error ? error.message : 'request failed' }, 400); }
+  } catch (error) { return json({ error: error instanceof Error && error.message === 'payload too large' ? 'feedback payload is too large' : 'request failed' }, 400); }
 });
