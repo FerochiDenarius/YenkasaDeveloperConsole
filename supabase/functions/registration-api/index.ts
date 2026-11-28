@@ -1,0 +1,81 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.47.10';
+
+const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const sha256 = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))).map(v => v.toString(16).padStart(2, '0')).join('');
+const randomSecret = () => `${crypto.randomUUID()}-${crypto.randomUUID()}`;
+const bodyLimit = 256 * 1024;
+
+async function requestBody(request: Request) {
+  const length = Number(request.headers.get('content-length') || 0);
+  if (length > bodyLimit) throw new Error('payload too large');
+  return await request.json();
+}
+
+async function appByKey(applicationKey: string) {
+  const { data, error } = await supabase.from('applications').select('id,application_key').eq('application_key', applicationKey).eq('is_active', true).single();
+  if (error || !data) throw new Error('application is not registered');
+  return data;
+}
+
+async function enroll(payload: any) {
+  if (!payload?.enrollment_token || !payload?.application_key || !payload?.company?.source_company_id || !payload?.company?.company_name || !payload?.installation?.installation_id) return json({ error: 'invalid enrollment payload' }, 400);
+  const application = await appByKey(payload.application_key);
+  const tokenHash = await sha256(payload.enrollment_token);
+  const { data: token } = await supabase.from('enrollment_tokens').select('id,application_id,expires_at,max_uses,used_count,revoked_at').eq('token_hash', tokenHash).eq('application_id', application.id).maybeSingle();
+  if (!token || token.revoked_at || new Date(token.expires_at) <= new Date() || token.used_count >= token.max_uses) return json({ error: 'invalid or expired enrollment token' }, 401);
+  const { data: companyApp } = await supabase.from('company_applications').select('company_id').eq('application_id', application.id).eq('source_company_id', String(payload.company.source_company_id)).maybeSingle();
+  let companyId = companyApp?.company_id;
+  if (!companyId) {
+    const company = await supabase.from('registered_companies').insert({ application_id: application.id, company_key: `${application.application_key}:${payload.company.source_company_id}`, company_name: payload.company.company_name, industry: payload.company.industry || null, country: payload.company.country || null, contact_email: payload.company.contact_email || null }).select('id').single();
+    if (company.error) return json({ error: 'company registration failed' }, 500);
+    companyId = company.data.id;
+    await supabase.from('company_applications').insert({ company_id: companyId, application_id: application.id, source_company_id: String(payload.company.source_company_id) });
+  }
+  let branchId: string | null = null;
+  if (payload.branch?.source_branch_id) {
+    const branch = await supabase.from('registered_branches').upsert({ company_id: companyId, branch_key: String(payload.branch.source_branch_id), branch_name: payload.branch.branch_name || payload.branch.branch_code || 'Branch', location: payload.branch.location || null }, { onConflict: 'company_id,branch_key' }).select('id').single();
+    if (branch.error) return json({ error: 'branch registration failed' }, 500);
+    branchId = branch.data.id;
+  }
+  const installation = await supabase.from('registered_installations').upsert({ installation_key: String(payload.installation.installation_id), application_id: application.id, company_id: companyId, branch_id: branchId, platform: payload.installation.platform || 'unknown', version: payload.application_version || null, last_seen_at: new Date().toISOString() }, { onConflict: 'installation_key' }).select('id').single();
+  if (installation.error) return json({ error: 'installation registration failed' }, 500);
+  const installationSecret = randomSecret();
+  await supabase.from('registration_credentials').insert({ installation_id: installation.data.id, credential_hash: await sha256(installationSecret) });
+  await supabase.from('installation_heartbeats').upsert({ installation_id: installation.data.id, last_seen_at: new Date().toISOString(), application_version: payload.application_version || null, platform: payload.installation.platform || null, health_status: 'OK' });
+  const auditPayload = { ...payload };
+  delete auditPayload.enrollment_token;
+  await supabase.from('registration_events').insert({ event_id: crypto.randomUUID(), event_type: 'ENROLLMENT', application_id: application.id, company_id: companyId, branch_id: branchId, installation_id: installation.data.id, source_company_id: String(payload.company.source_company_id), source_branch_id: payload.branch?.source_branch_id ? String(payload.branch.source_branch_id) : null, payload: auditPayload });
+  await supabase.from('enrollment_tokens').update({ used_count: token.used_count + 1 }).eq('id', token.id);
+  return json({ central_company_id: companyId, central_branch_id: branchId, installation_key: installationSecret });
+}
+
+async function telemetry(request: Request, payload: any) {
+  const installationKey = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const eventId = String(request.headers.get('x-idempotency-key') || payload?.event_id || '');
+  if (!installationKey || !eventId || !payload?.event_type) return json({ error: 'missing authentication or event id' }, 400);
+  const { data: credential } = await supabase.from('registration_credentials').select('id,installation_id,revoked_at,expires_at').eq('credential_hash', await sha256(installationKey)).maybeSingle();
+  if (!credential || credential.revoked_at || (credential.expires_at && new Date(credential.expires_at) <= new Date())) return json({ error: 'invalid installation credential' }, 401);
+  const duplicate = await supabase.from('telemetry_events').select('id').eq('event_id', eventId).maybeSingle();
+  if (duplicate.data) return json({ accepted: true, duplicate: true });
+  const { data: installation } = await supabase.from('registered_installations').select('id,application_id,company_id,branch_id').eq('id', credential.installation_id).single();
+  if (!installation) return json({ error: 'installation not found' }, 404);
+  const eventType = String(payload.event_type);
+  const eventPayload = payload.payload || {};
+  await supabase.from('telemetry_events').insert({ event_id: eventId, event_type: eventType, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, installation_id: installation.id, payload: eventPayload });
+  if (eventType === 'HEARTBEAT') await supabase.from('installation_heartbeats').upsert({ installation_id: installation.id, last_seen_at: new Date().toISOString(), application_version: payload.application_version, platform: eventPayload.platform || null, health_status: eventPayload.health || 'OK' });
+  if (eventType === 'FEEDBACK' || eventType === 'ERROR') await supabase.from('feedback_reports').insert({ report_reference: `TEL-${eventId.slice(0, 12)}`, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, category: eventType === 'ERROR' ? 'SYSTEM_ERROR' : (eventPayload.category || 'GENERAL_FEEDBACK'), title: eventPayload.title || 'Telemetry report', description: eventPayload.description || eventPayload.message || null, severity: eventPayload.severity || 'LOW', status: 'OPEN' });
+  await supabase.from('registration_credentials').update({ last_used_at: new Date().toISOString() }).eq('id', credential.id);
+  return json({ accepted: true, duplicate: false });
+}
+
+Deno.serve(async (request) => {
+  try {
+    const path = new URL(request.url).pathname.replace(/\/$/, '');
+    const payload = await requestBody(request);
+    if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);
+    if (path.endsWith('/v1/enrollment')) return await enroll(payload);
+    if (path.endsWith('/v1/telemetry')) return await telemetry(request, payload);
+    return json({ error: 'not found' }, 404);
+  } catch (error) { return json({ error: error instanceof Error ? error.message : 'request failed' }, 400); }
+});

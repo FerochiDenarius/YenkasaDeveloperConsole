@@ -9,6 +9,7 @@ interface Window {
     session: () => Promise<{ authenticated: boolean; user?: { id: string; email?: string } }>;
     resetPassword: (email: string) => Promise<{ ok: boolean }>;
     loadDashboard: (filters: import('../shared/dashboard').DashboardFilters) => Promise<import('../shared/dashboard').DashboardData>;
+    loadCompanies: (filters: import('../shared/companies').CompanyFilters) => Promise<import('../shared/companies').CompaniesPage>;
     openExternal: (url: string) => Promise<void>;
   };
 }
