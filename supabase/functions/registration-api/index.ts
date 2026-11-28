@@ -38,11 +38,12 @@ async function enroll(payload: any) {
     if (branch.error) return json({ error: 'branch registration failed' }, 500);
     branchId = branch.data.id;
   }
-  const installation = await supabase.from('registered_installations').upsert({ installation_key: String(payload.installation.installation_id), application_id: application.id, company_id: companyId, branch_id: branchId, platform: payload.installation.platform || 'unknown', version: payload.application_version || null, last_seen_at: new Date().toISOString() }, { onConflict: 'installation_key' }).select('id').single();
+  const installation = await supabase.from('registered_installations').upsert({ installation_key: String(payload.installation.installation_id), application_id: application.id, company_id: companyId, branch_id: branchId, platform: payload.installation.platform || 'unknown', version: payload.application_version || null, device_hostname: payload.installation.hostname || null, operating_system: payload.installation.operating_system || payload.installation.platform || null, operating_system_version: payload.installation.operating_system_version || payload.installation.platform_version || null, system_architecture: payload.installation.architecture || null, last_metadata_at: new Date().toISOString(), last_seen_at: new Date().toISOString() }, { onConflict: 'installation_key' }).select('id').single();
   if (installation.error) return json({ error: 'installation registration failed' }, 500);
   const installationSecret = randomSecret();
   await supabase.from('registration_credentials').insert({ installation_id: installation.data.id, credential_hash: await sha256(installationSecret) });
   await supabase.from('installation_heartbeats').upsert({ installation_id: installation.data.id, last_seen_at: new Date().toISOString(), application_version: payload.application_version || null, platform: payload.installation.platform || null, health_status: 'OK' });
+  await supabase.from('installation_heartbeat_history').insert({ installation_id: installation.data.id, received_at: new Date().toISOString(), application_version: payload.application_version || null, platform: payload.installation.platform || null, health_status: 'OK' });
   const auditPayload = { ...payload };
   delete auditPayload.enrollment_token;
   await supabase.from('registration_events').insert({ event_id: crypto.randomUUID(), event_type: 'ENROLLMENT', application_id: application.id, company_id: companyId, branch_id: branchId, installation_id: installation.data.id, source_company_id: String(payload.company.source_company_id), source_branch_id: payload.branch?.source_branch_id ? String(payload.branch.source_branch_id) : null, payload: auditPayload });
@@ -63,7 +64,11 @@ async function telemetry(request: Request, payload: any) {
   const eventType = String(payload.event_type);
   const eventPayload = payload.payload || {};
   await supabase.from('telemetry_events').insert({ event_id: eventId, event_type: eventType, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, installation_id: installation.id, payload: eventPayload });
-  if (eventType === 'HEARTBEAT') await supabase.from('installation_heartbeats').upsert({ installation_id: installation.id, last_seen_at: new Date().toISOString(), application_version: payload.application_version, platform: eventPayload.platform || null, health_status: eventPayload.health || 'OK' });
+  if (eventType === 'HEARTBEAT') {
+    const receivedAt = new Date().toISOString();
+    await supabase.from('installation_heartbeats').upsert({ installation_id: installation.id, last_seen_at: receivedAt, application_version: payload.application_version, platform: eventPayload.platform || null, health_status: eventPayload.health || 'OK' });
+    await supabase.from('installation_heartbeat_history').insert({ installation_id: installation.id, received_at: receivedAt, application_version: payload.application_version || null, platform: eventPayload.platform || null, health_status: eventPayload.health || 'OK' });
+  }
   if (eventType === 'FEEDBACK' || eventType === 'ERROR') await supabase.from('feedback_reports').insert({ report_reference: `TEL-${eventId.slice(0, 12)}`, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, category: eventType === 'ERROR' ? 'SYSTEM_ERROR' : (eventPayload.category || 'GENERAL_FEEDBACK'), title: eventPayload.title || 'Telemetry report', description: eventPayload.description || eventPayload.message || null, severity: eventPayload.severity || 'LOW', status: 'OPEN' });
   await supabase.from('registration_credentials').update({ last_used_at: new Date().toISOString() }).eq('id', credential.id);
   return json({ accepted: true, duplicate: false });

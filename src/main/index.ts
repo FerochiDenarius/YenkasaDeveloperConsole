@@ -7,6 +7,8 @@ import type { DashboardFilters } from '../shared/dashboard';
 import { loadDashboard } from './dashboard';
 import { loadCompanies } from './companies';
 import type { CompanyFilters } from '../shared/companies';
+import { loadInstallations, loadInstallationDetails } from './installations';
+import type { InstallationFilters } from '../shared/installations';
 
 const APP_VERSION = '0.1.0';
 const CONFIG_FILE = 'developer-console-config.json';
@@ -132,6 +134,8 @@ function registerIpc() {
   });
   ipcMain.handle('dashboard:load', (_event, filters: DashboardFilters) => loadDashboard(getClient(), filters));
   ipcMain.handle('companies:list', (_event, filters: CompanyFilters) => loadCompanies(getClient(), filters));
+  ipcMain.handle('installations:list', (_event, filters: InstallationFilters) => loadInstallations(getClient(), filters));
+  ipcMain.handle('installations:details', (_event, id: string) => loadInstallationDetails(getClient(), id));
   ipcMain.handle('shell:open-external', (_event, url: string) => shell.openExternal(url));
 }
 

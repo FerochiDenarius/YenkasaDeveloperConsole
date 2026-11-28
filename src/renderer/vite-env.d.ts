@@ -10,6 +10,8 @@ interface Window {
     resetPassword: (email: string) => Promise<{ ok: boolean }>;
     loadDashboard: (filters: import('../shared/dashboard').DashboardFilters) => Promise<import('../shared/dashboard').DashboardData>;
     loadCompanies: (filters: import('../shared/companies').CompanyFilters) => Promise<import('../shared/companies').CompaniesPage>;
+    loadInstallations: (filters: import('../shared/installations').InstallationFilters) => Promise<import('../shared/installations').InstallationsPage>;
+    loadInstallationDetails: (id: string) => Promise<import('../shared/installations').InstallationDetails>;
     openExternal: (url: string) => Promise<void>;
   };
 }
