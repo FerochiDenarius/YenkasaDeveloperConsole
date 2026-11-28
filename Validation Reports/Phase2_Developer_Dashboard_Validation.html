@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{font-family:Arial,sans-serif;color:#14234d;margin:36px;font-size:11px;line-height:1.45}h1{color:#071b52;font-size:25px;margin:0 0 4px}h2{color:#2348bb;font-size:16px;border-bottom:1px solid #d8e1f0;padding-bottom:5px;margin-top:24px}h3{font-size:13px;margin-bottom:4px}.muted{color:#65738e}.badge{display:inline-block;background:#e8f7ef;color:#167347;padding:4px 9px;border-radius:12px;font-weight:bold}.pending{background:#fff2da;color:#9a6719}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.card{border:1px solid #dbe4f2;border-radius:8px;padding:10px;background:#fbfcff}.result{font-weight:bold;color:#168052}.result.pending{color:#9a6719}.small{font-size:10px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px;border-bottom:1px solid #e4e9f2;vertical-align:top}th{background:#eef3fc;color:#1e3e92}img{max-width:100%;border:1px solid #cfd9ea;border-radius:6px;margin-top:8px}.code{font-family:monospace;background:#f2f5fa;padding:2px 4px;border-radius:3px}
+</style></head><body>
+<h1>Yenkasa Developer Console — Phase 2 Dashboard Validation</h1>
+<p class="muted">Validation date: 28 November 2026 · Project: <span class="code">/Users/kofibright/Desktop/YenkasaDeveloperConsole</span></p>
+<p><span class="badge">IMPLEMENTED FOUNDATION</span> Dashboard shell, navigation, protected dashboard service, data migration, RLS policies and responsive desktop UI are implemented. Live Supabase data validation remains pending until the dedicated project credentials and migration execution are available.</p>
+
+<h2>1. Scope implemented</h2><div class="grid">
+<div class="card"><h3>Dashboard shell</h3><p>Dark navy sidebar; main management, feedback/diagnostics and administration navigation; developer account/logout area; coming-soon routing for future modules.</p></div>
+<div class="card"><h3>Dashboard UI</h3><p>Application and date filters, refresh state, six summary cards, trend line chart, report distribution doughnut chart, recent reports, registered applications and top companies.</p></div>
+<div class="card"><h3>Data service</h3><p>Main-process Supabase dashboard service calls <span class="code">developer_dashboard_data</span> only after active developer authorization.</p></div>
+<div class="card"><h3>Cross-platform decision</h3><p>Electron remains the Windows/macOS host. Capacitor is documented for future private Android APK and Xcode-installed iOS builds using shared React/TypeScript services.</p></div>
+</div>
+
+<h2>2. Files and database changes</h2>
+<ul><li><span class="code">src/renderer/App.tsx</span> — protected dashboard shell, navigation, filters, charts, report/application/company sections and empty/error states.</li><li><span class="code">src/renderer/styles.css</span> — compact responsive dashboard layout and mobile-ready breakpoint foundation.</li><li><span class="code">src/main/dashboard.ts</span> — authorized dashboard data service.</li><li><span class="code">src/shared/dashboard.ts</span> — shared dashboard contracts and filter types.</li><li><span class="code">supabase/migrations/0002_dashboard_foundation.sql</span> — registered companies, branches, installations, versions, feedback reports, notifications, indexes, RLS and dashboard RPC.</li><li><span class="code">docs/CROSS_PLATFORM_ARCHITECTURE.md</span> — Electron/Capacitor architecture and direct mobile installation procedures.</li></ul>
+
+<h2>3. Security controls</h2><ul><li>Dashboard IPC requires an authenticated session; the main-process service verifies an active row in <span class="code">developer_profiles</span>.</li><li>Database tables use UUID identifiers, foreign keys, indexes and RLS policies for active developers.</li><li>No service-role key, PostgreSQL password or authentication token is bundled in the renderer.</li><li>Diagnostic text is rendered as React text, not executable HTML.</li><li>Logout clears the in-memory user and encrypted session file; dashboard state is owned by the authenticated shell.</li></ul>
+
+<h2>4. Executed validation</h2><table><tr><th>Test</th><th>Expected</th><th>Actual</th><th>Status</th></tr>
+<tr><td>TypeScript validation</td><td>No type errors</td><td><span class="code">npm run lint</span> completed successfully</td><td class="result">PASS</td></tr>
+<tr><td>Renderer/main production build</td><td>Electron Vite emits main, preload and renderer bundles</td><td><span class="code">npm run build</span> completed successfully</td><td class="result">PASS</td></tr>
+<tr><td>Unit tests</td><td>Connection URL validation is covered</td><td>2 tests passed in <span class="code">src/shared/validation.test.ts</span></td><td class="result">PASS</td></tr>
+<tr><td>macOS packaged build</td><td>DMG and ZIP are produced</td><td><span class="code">release/YenkasaDeveloperConsole-0.1.0.dmg</span> and ZIP produced; unsigned local-test build</td><td class="result">PASS</td></tr>
+<tr><td>macOS launch/render</td><td>Packaged app opens and renders UI</td><td>Packaged app process launched and configuration modal rendered; screenshot captured below</td><td class="result">PASS</td></tr>
+<tr><td>Dashboard live data query</td><td>Authorized Supabase RPC returns filtered records</td><td>Dedicated Supabase credentials/migration execution not available in this validation run</td><td class="result pending">PENDING</td></tr>
+<tr><td>Windows packaged build</td><td>NSIS build and Windows launch</td><td>Windows environment unavailable in this run</td><td class="result pending">PENDING</td></tr>
+</table>
+
+<h2>5. Screenshot evidence</h2><p>The packaged macOS application rendered the existing Phase 1 configuration screen. This confirms the Phase 2 build preserved the protected login/configuration entry flow.</p><img src="Phase2_Developer_Dashboard_Screenshot.png" alt="Packaged Developer Console configuration screen">
+
+<h2>6. Outstanding work</h2><ul><li>Run migration 0002 in the dedicated Supabase project and validate real aggregate queries with isolated records.</li><li>Validate successful and unauthorized Supabase Auth accounts against live RLS policies.</li><li>Validate Windows NSIS build and launch on Windows 10/11.</li><li>Implement the later feedback ingestion, registered companies, installations and diagnostics pages after their UI references are provided.</li><li>Implement Capacitor Android/iOS wrappers after desktop core validation; no mobile interface work was started in this phase.</li></ul>
+
+<h2>7. Git status</h2><p>Phase 2 changes are prepared in the independent repository. Commit/push is intentionally performed after this report and final working-tree verification.</p>
+</body></html>

@@ -1,0 +1,143 @@
+import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron';
+import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { isValidSupabaseUrl, normalizeSupabaseUrl } from '../shared/validation';
+import type { DashboardFilters } from '../shared/dashboard';
+import { loadDashboard } from './dashboard';
+
+const APP_VERSION = '0.1.0';
+const CONFIG_FILE = 'developer-console-config.json';
+const SESSION_FILE = 'developer-console-session.bin';
+
+type StoredConfig = { projectUrl: string; publishableKeyEncrypted: string; savedAt: string };
+type PublicConfig = { configured: boolean; projectUrl?: string; savedAt?: string };
+
+let mainWindow: BrowserWindow | null = null;
+let client: SupabaseClient | null = null;
+let currentUser: User | null = null;
+let currentSession: Session | null = null;
+
+function configPath() { return join(app.getPath('userData'), CONFIG_FILE); }
+function sessionPath() { return join(app.getPath('userData'), SESSION_FILE); }
+
+function readConfig(): StoredConfig | null {
+  try {
+    if (!existsSync(configPath())) return null;
+    return JSON.parse(readFileSync(configPath(), 'utf8')) as StoredConfig;
+  } catch { return null; }
+}
+
+function decryptKey(config: StoredConfig): string {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Operating-system credential storage is unavailable.');
+  return safeStorage.decryptString(Buffer.from(config.publishableKeyEncrypted, 'base64'));
+}
+
+function getClient(): SupabaseClient {
+  if (client) return client;
+  const config = readConfig();
+  if (!config) throw new Error('Configure the Supabase database before signing in.');
+  client = createClient(config.projectUrl, decryptKey(config), {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  return client;
+}
+
+async function testConnection(projectUrl: string, publishableKey: string) {
+  const url = normalizeSupabaseUrl(projectUrl);
+  const key = publishableKey.trim();
+  if (!isValidSupabaseUrl(url)) throw new Error('Enter a valid Supabase project URL.');
+  if (!key) throw new Error('Enter the Supabase publishable/anon key.');
+  const response = await fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } });
+  if (!response.ok) throw new Error(`Supabase connection failed (${response.status}).`);
+  return { ok: true, projectUrl: url };
+}
+
+function saveConfig(projectUrl: string, publishableKey: string): PublicConfig {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Operating-system credential storage is unavailable.');
+  const encrypted = safeStorage.encryptString(publishableKey.trim()).toString('base64');
+  const stored: StoredConfig = { projectUrl: normalizeSupabaseUrl(projectUrl), publishableKeyEncrypted: encrypted, savedAt: new Date().toISOString() };
+  writeFileSync(configPath(), JSON.stringify(stored), { mode: 0o600 });
+  client = null;
+  return { configured: true, projectUrl: stored.projectUrl, savedAt: stored.savedAt };
+}
+
+function publicConfig(): PublicConfig {
+  const config = readConfig();
+  return config ? { configured: true, projectUrl: config.projectUrl, savedAt: config.savedAt } : { configured: false };
+}
+
+function writeEncryptedSession(session: Session) {
+  if (!safeStorage.isEncryptionAvailable()) return;
+  const encrypted = safeStorage.encryptString(JSON.stringify({ access_token: session.access_token, refresh_token: session.refresh_token })).toString('base64');
+  writeFileSync(sessionPath(), encrypted, { mode: 0o600 });
+}
+
+function clearSession() {
+  currentUser = null;
+  currentSession = null;
+  try { if (existsSync(sessionPath())) unlinkSync(sessionPath()); } catch { /* best effort cleanup */ }
+}
+
+async function restoreSession() {
+  if (!existsSync(sessionPath())) return;
+  if (!safeStorage.isEncryptionAvailable()) return;
+  try {
+    const encoded = readFileSync(sessionPath(), 'utf8');
+    const tokens = JSON.parse(safeStorage.decryptString(Buffer.from(encoded, 'base64'))) as { access_token: string; refresh_token: string };
+    const supabase = getClient();
+    const { data, error } = await supabase.auth.setSession(tokens);
+    if (error || !data.session || !data.user) { clearSession(); return; }
+    const { data: profile } = await supabase.from('developer_profiles').select('id, display_name, is_active').eq('id', data.user.id).maybeSingle();
+    if (!profile?.is_active) { await supabase.auth.signOut(); clearSession(); return; }
+    currentSession = data.session;
+    currentUser = data.user;
+  } catch { clearSession(); }
+}
+
+async function authenticate(email: string, password: string) {
+  const supabase = getClient();
+  const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+  if (error || !data.user || !data.session) throw new Error(error?.message || 'Unable to sign in.');
+  const { data: profile, error: profileError } = await supabase.from('developer_profiles').select('id, display_name, is_active').eq('id', data.user.id).maybeSingle();
+  if (profileError) throw new Error('Developer authorization could not be checked.');
+  if (!profile || !profile.is_active) {
+    await supabase.auth.signOut();
+    throw new Error('This account is not authorized for the Developer Console.');
+  }
+  currentUser = data.user;
+  currentSession = data.session;
+  writeEncryptedSession(data.session);
+  return { user: { id: data.user.id, email: data.user.email, displayName: profile.display_name } };
+}
+
+function registerIpc() {
+  ipcMain.handle('app:info', () => ({ version: APP_VERSION }));
+  ipcMain.handle('config:get', () => publicConfig());
+  ipcMain.handle('config:test', (_event, payload: { projectUrl: string; publishableKey: string }) => testConnection(payload.projectUrl, payload.publishableKey));
+  ipcMain.handle('config:save', async (_event, payload: { projectUrl: string; publishableKey: string }) => {
+    await testConnection(payload.projectUrl, payload.publishableKey);
+    return saveConfig(payload.projectUrl, payload.publishableKey);
+  });
+  ipcMain.handle('auth:sign-in', (_event, payload: { email: string; password: string }) => authenticate(payload.email, payload.password));
+  ipcMain.handle('auth:sign-out', async () => { if (client) await client.auth.signOut(); clearSession(); return { ok: true }; });
+  ipcMain.handle('auth:session', () => currentUser ? { authenticated: true, user: { id: currentUser.id, email: currentUser.email } } : { authenticated: false });
+  ipcMain.handle('auth:reset-password', async (_event, email: string) => {
+    const supabase = getClient();
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+    if (error) throw new Error(error.message);
+    return { ok: true };
+  });
+  ipcMain.handle('dashboard:load', (_event, filters: DashboardFilters) => loadDashboard(getClient(), filters));
+  ipcMain.handle('shell:open-external', (_event, url: string) => shell.openExternal(url));
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({ width: 1440, height: 900, minWidth: 1120, minHeight: 720, title: 'Yenkasa Developer Console', webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  if (process.env.ELECTRON_RENDERER_URL) mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+  else mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+  mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+app.whenReady().then(async () => { registerIpc(); await restoreSession(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); }); });
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

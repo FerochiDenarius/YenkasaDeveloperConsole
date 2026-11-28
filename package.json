@@ -1,0 +1,34 @@
+{
+  "name": "yenkasa-developer-console",
+  "version": "0.1.0",
+  "description": "Private developer feedback and diagnostics console for Yenkasa applications.",
+  "main": "out/main/index.js",
+  "author": "Yenkasa",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "dist:mac": "npm run build && electron-builder --config electron-builder.yml --mac",
+    "dist:win": "npm run build && electron-builder --config electron-builder.yml --win"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.47.10",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "recharts": "^2.15.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "electron-builder": "^25.1.8",
+    "electron": "^33.4.11",
+    "electron-vite": "^2.3.0",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}

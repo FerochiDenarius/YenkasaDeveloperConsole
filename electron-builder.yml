@@ -1,0 +1,23 @@
+appId: com.yenkasa.developerconsole
+productName: YenkasaDeveloperConsole
+electronVersion: 33.4.11
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.business
+win:
+  target:
+    - nsis
+  artifactName: YenkasaDeveloperConsole-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  deleteAppDataOnUninstall: false
