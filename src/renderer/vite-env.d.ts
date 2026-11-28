@@ -12,6 +12,11 @@ interface Window {
     loadCompanies: (filters: import('../shared/companies').CompanyFilters) => Promise<import('../shared/companies').CompaniesPage>;
     loadInstallations: (filters: import('../shared/installations').InstallationFilters) => Promise<import('../shared/installations').InstallationsPage>;
     loadInstallationDetails: (id: string) => Promise<import('../shared/installations').InstallationDetails>;
+    loadFeedback: (filters: import('../shared/feedback').FeedbackFilters) => Promise<import('../shared/feedback').FeedbackPage>;
+    loadFeedbackDetails: (id: string) => Promise<import('../shared/feedback').FeedbackDetails>;
+    updateFeedback: (payload: { id: string; update: { status?: string; priority?: string; resolutionSummary?: string; fixedVersion?: string; workaround?: string; reason?: string } }) => Promise<void>;
+    addFeedbackNote: (payload: { id: string; note: string }) => Promise<void>;
+    addFeedbackMessage: (payload: { id: string; message: string }) => Promise<void>;
     openExternal: (url: string) => Promise<void>;
   };
 }

@@ -10,6 +10,8 @@ import { loadCompanies } from './companies';
 import type { CompanyFilters } from '../shared/companies';
 import { loadInstallations, loadInstallationDetails } from './installations';
 import type { InstallationFilters } from '../shared/installations';
+import { loadFeedback, loadFeedbackDetails, updateFeedback, addFeedbackNote, addFeedbackMessage } from './feedback';
+import type { FeedbackFilters } from '../shared/feedback';
 
 const APP_VERSION = '0.1.0';
 const CONFIG_FILE = 'developer-console-config.json';
@@ -202,6 +204,11 @@ function registerIpc() {
   ipcMain.handle('companies:list', (_event, filters: CompanyFilters) => loadCompanies(getClient(), filters));
   ipcMain.handle('installations:list', (_event, filters: InstallationFilters) => loadInstallations(getClient(), filters));
   ipcMain.handle('installations:details', (_event, id: string) => loadInstallationDetails(getClient(), id));
+  ipcMain.handle('feedback:list', (_event, filters: FeedbackFilters) => loadFeedback(getClient(), filters));
+  ipcMain.handle('feedback:details', (_event, id: string) => loadFeedbackDetails(getClient(), id));
+  ipcMain.handle('feedback:update', (_event, payload: { id: string; update: { status?: string; priority?: string; resolutionSummary?: string; fixedVersion?: string; workaround?: string; reason?: string } }) => updateFeedback(getClient(), payload.id, payload.update));
+  ipcMain.handle('feedback:add-note', (_event, payload: { id: string; note: string }) => addFeedbackNote(getClient(), payload.id, payload.note));
+  ipcMain.handle('feedback:add-message', (_event, payload: { id: string; message: string }) => addFeedbackMessage(getClient(), payload.id, payload.message));
   ipcMain.handle('shell:open-external', (_event, url: string) => shell.openExternal(url));
 }
 

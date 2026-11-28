@@ -1,0 +1,54 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { FeedbackDetails, FeedbackFilters, FeedbackPage, FeedbackRow } from '../shared/feedback';
+
+async function assertDeveloper(supabase: SupabaseClient) {
+  const { data, error } = await supabase.from('developer_profiles').select('id').eq('is_active', true).maybeSingle();
+  if (error || !data) throw new Error('Developer authorization is required for feedback data.');
+}
+
+const mapRow = (row: any): FeedbackRow => ({
+  id: row.id, reference: row.report_reference, title: row.title, description: row.description || '', category: row.category,
+  originalSeverity: row.original_severity || row.severity || 'MEDIUM', priority: row.priority || row.severity || 'MEDIUM', status: row.status,
+  submittedAt: row.submitted_at, applicationName: row.application_name || 'Unknown application', applicationKey: row.application_key || '', applicationVersion: row.application_version || null,
+  companyId: row.company_id || null, companyName: row.company_name || 'Unknown company', branchId: row.branch_id || null, branchName: row.branch_name || 'Unknown branch', installationId: row.installation_id || null,
+  errorCode: row.error_code || null, applicationModule: row.application_module || null,
+});
+
+export async function loadFeedback(supabase: SupabaseClient, filters: FeedbackFilters): Promise<FeedbackPage> {
+  await assertDeveloper(supabase);
+  const { data, error } = await supabase.rpc('developer_feedback_page', {
+    p_search: filters.search || null, p_application_key: filters.applicationKey === 'all' ? null : filters.applicationKey,
+    p_company_id: filters.companyId === 'all' ? null : filters.companyId, p_branch_id: filters.branchId === 'all' ? null : filters.branchId,
+    p_category: filters.category === 'all' ? null : filters.category, p_priority: filters.priority === 'all' ? null : filters.priority,
+    p_status: filters.status === 'all' ? null : filters.status, p_from: null, p_to: null, p_limit: filters.pageSize, p_offset: (filters.page - 1) * filters.pageSize,
+  });
+  if (error) throw new Error(error.message);
+  const result = (data || {}) as { total?: number; rows?: any[]; stats?: Partial<FeedbackPage['stats']> };
+  return { total: result.total || 0, rows: (result.rows || []).map(mapRow), stats: { total: result.stats?.total || 0, new: result.stats?.new || 0, open: result.stats?.open || 0, inProgress: result.stats?.inProgress || 0, resolved: result.stats?.resolved || 0, critical: result.stats?.critical || 0 }, filters, refreshedAt: new Date().toISOString() };
+}
+
+export async function loadFeedbackDetails(supabase: SupabaseClient, id: string): Promise<FeedbackDetails> {
+  await assertDeveloper(supabase);
+  const { data, error } = await supabase.rpc('developer_feedback_details', { p_report_id: id });
+  if (error) throw new Error(error.message);
+  const result = (data || {}) as any;
+  return { report: mapRow(result.report || {}) as FeedbackDetails['report'], messages: result.messages || [], attachments: result.attachments || [], notes: result.notes || [], history: result.history || [] };
+}
+
+export async function updateFeedback(supabase: SupabaseClient, id: string, update: { status?: string; priority?: string; resolutionSummary?: string; fixedVersion?: string; workaround?: string; reason?: string }) {
+  await assertDeveloper(supabase);
+  const { error } = await supabase.rpc('developer_feedback_update', { p_report_id: id, p_status: update.status || null, p_priority: update.priority || null, p_resolution_summary: update.resolutionSummary ?? null, p_fixed_version: update.fixedVersion ?? null, p_workaround: update.workaround ?? null, p_reason: update.reason || null });
+  if (error) throw new Error(error.message);
+}
+
+export async function addFeedbackNote(supabase: SupabaseClient, id: string, note: string) {
+  await assertDeveloper(supabase);
+  const { error } = await supabase.rpc('developer_feedback_add_note', { p_report_id: id, p_note: note });
+  if (error) throw new Error(error.message);
+}
+
+export async function addFeedbackMessage(supabase: SupabaseClient, id: string, message: string) {
+  await assertDeveloper(supabase);
+  const { error } = await supabase.rpc('developer_feedback_add_message', { p_report_id: id, p_message: message });
+  if (error) throw new Error(error.message);
+}

@@ -1,0 +1,40 @@
+export type FeedbackFilters = {
+  search: string;
+  applicationKey: string;
+  companyId: string;
+  branchId: string;
+  category: string;
+  priority: string;
+  status: string;
+  page: number;
+  pageSize: number;
+};
+
+export type FeedbackStats = { total: number; new: number; open: number; inProgress: number; resolved: number; critical: number };
+export type FeedbackRow = {
+  id: string;
+  reference: string;
+  title: string;
+  description: string;
+  category: string;
+  originalSeverity: string;
+  priority: string;
+  status: string;
+  submittedAt: string;
+  applicationName: string;
+  applicationKey: string;
+  applicationVersion: string | null;
+  companyId: string | null;
+  companyName: string;
+  branchId: string | null;
+  branchName: string;
+  installationId?: string | null;
+  errorCode: string | null;
+  applicationModule: string | null;
+};
+export type FeedbackPage = { total: number; rows: FeedbackRow[]; stats: FeedbackStats; filters: FeedbackFilters; refreshedAt: string };
+export type FeedbackMessage = { id: string; authorType: string; authorId: string | null; authorName: string | null; message: string; createdAt: string };
+export type FeedbackAttachment = { id: string; fileName: string; contentType: string; fileSize: number; storagePath: string; createdAt: string };
+export type FeedbackHistory = { id: string; actorType: string; actorId: string | null; previousStatus: string | null; newStatus: string; previousPriority: string | null; newPriority: string | null; reason: string | null; createdAt: string };
+export type FeedbackNote = { id: string; developerId: string; note: string; createdAt: string };
+export type FeedbackDetails = { report: FeedbackRow & { reportingUserId: string | null; reportingUserName: string | null; reportingUserRole: string | null; deviceMetadata: Record<string, unknown>; resolutionSummary: string | null; fixedVersion: string | null; workaround: string | null }; messages: FeedbackMessage[]; attachments: FeedbackAttachment[]; notes: FeedbackNote[]; history: FeedbackHistory[] };
