@@ -154,6 +154,10 @@ async function authenticate(identifier: string, password: string) {
     data = { session: body.session, user: body.user };
   }
   if (error || !data.user || !data.session) throw new Error(error?.message || 'Unable to sign in.');
+  if (!currentSession || currentSession.access_token !== data.session.access_token) {
+    const { error: sessionError } = await supabase.auth.setSession(data.session);
+    if (sessionError) throw new Error('We could not complete your secure sign-in session. Please try again.');
+  }
   const { data: profile, error: profileError } = await supabase.from('developer_profiles').select('id, display_name, is_active').eq('id', data.user.id).maybeSingle();
     if (profileError) {
       if (profileError.message.toLowerCase().includes('developer_profiles') || profileError.message.toLowerCase().includes('schema cache')) {
