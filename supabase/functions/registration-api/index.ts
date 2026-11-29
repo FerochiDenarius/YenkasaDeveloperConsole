@@ -91,8 +91,6 @@ async function telemetry(request: Request, payload: any) {
     if (!sourceBranchId || !branchName) return json({ error: 'branch identity is required' }, 400);
     const { data: branch, error } = await supabase.from('registered_branches').upsert({ company_id: installation.company_id, branch_key: sourceBranchId, branch_name: branchName, updated_at: new Date().toISOString() }, { onConflict: 'company_id,branch_key' }).select('id').single();
     if (error || !branch) return json({ error: 'branch update could not be saved' }, 400);
-    const { error: installationError } = await supabase.from('registered_installations').update({ branch_id: branch.id, last_metadata_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', installation.id).eq('company_id', installation.company_id);
-    if (installationError) return json({ error: 'installation branch association could not be saved' }, 400);
   }
   if (eventType === 'HEARTBEAT') {
     const receivedAt = new Date().toISOString();
