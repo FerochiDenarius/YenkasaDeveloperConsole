@@ -58,7 +58,65 @@ export async function loadFeedbackDetails(supabase: SupabaseClient, id: string):
   const { data, error } = await supabase.rpc('developer_feedback_details', { p_report_id: id });
   if (error) throw new Error(error.message);
   const result = (data || {}) as any;
-  return { report: mapDetails(result.report || {}), messages: result.messages || [], attachments: result.attachments || [], notes: result.notes || [], history: result.history || [] };
+  const attachments = await Promise.all(
+    (result.attachments || []).map(async (item: any) => {
+      const storagePath = item.storagePath ?? item.storage_path;
+      const fileName = item.fileName ?? item.file_name ?? 'attachment';
+
+      const attachment = {
+        id: item.id,
+        fileName,
+        contentType: item.contentType ?? item.content_type,
+        fileSize: item.fileSize ?? item.file_size,
+        storagePath,
+        createdAt: item.createdAt ?? item.created_at,
+        signedUrl: null as string | null,
+        downloadUrl: null as string | null,
+        accessError: null as string | null,
+      };
+
+      if (!storagePath) {
+        return {
+          ...attachment,
+          accessError: 'Missing storage path.',
+        };
+      }
+
+      try {
+        const bucket = supabase.storage.from('feedback-attachments');
+
+        const preview = await bucket.createSignedUrl(
+          storagePath, 600
+        );
+
+        const download = await bucket.createSignedUrl(
+          storagePath, 600, { download: fileName }
+        );
+
+        return {
+          ...attachment,
+          signedUrl: preview.data?.signedUrl ?? null,
+          downloadUrl: download.data?.signedUrl ?? null,
+          accessError: preview.error
+            ? 'Unable to access attachment.'
+            : null,
+        };
+      } catch {
+        return {
+          ...attachment,
+          accessError: 'Unable to retrieve attachment.',
+        };
+      }
+    })
+  );
+
+  return {
+    report: mapDetails(result.report || {}),
+    messages: result.messages || [],
+    attachments,
+    notes: result.notes || [],
+    history: result.history || [],
+  };
 }
 
 export async function updateFeedback(supabase: SupabaseClient, id: string, update: { status?: string; priority?: string; resolutionSummary?: string; fixedVersion?: string; workaround?: string; reason?: string }) {

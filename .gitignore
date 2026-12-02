@@ -26,3 +26,5 @@ __pycache__/
 # Operating system metadata
 .DS_Store
 ._*
+
+*.bak

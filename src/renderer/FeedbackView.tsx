@@ -37,6 +37,78 @@ function FeedbackDetailsView({ id, onBack }: { id: string; onBack: () => void })
   const sendMessage = async () => { if (!message.trim()) return; setSaving(true); try { await window.developerConsole.addFeedbackMessage({ id, message }); setMessage(''); await load(); } catch (caught) { setError(friendly(caught, 'Unable to send the response.')); } finally { setSaving(false); } };
   if (!data) return <section className="dashboard-content"><button className="button secondary small-button" onClick={onBack}>← Back to Reports</button><div className="empty-state">{error || 'Loading report details…'}</div></section>;
   const report = data.report; const device = report.deviceMetadata || {};
-  return <section className="dashboard-content report-details-view"><button className="button secondary small-button" onClick={onBack}>← Back to Reports</button><div className="dashboard-heading"><div><span className="eyebrow">Report Details</span><h1>{report.title}</h1><p>{report.reference} · {label(report.category)}</p></div><span className={`report-status ${report.status.toLowerCase()}`}>{label(report.status)}</span></div>{error && <div className="connection-warning"><span>!</span><span>{error}</span></div>}<div className="detail-grid"><section className="panel detail-panel"><h2>Description</h2><p className="report-description">{report.description || 'No description supplied.'}</p><h2>Company &amp; user</h2><Detail label="Application" value={`${report.applicationName} ${report.applicationVersion || ''}`} /><Detail label="Company" value={report.companyName} /><Detail label="Branch" value={report.branchName} /><Detail label="Reporting user" value={report.reportingUserName || report.reportingUserId || 'Not provided'} /><Detail label="Role" value={report.reportingUserRole || 'Not provided'} /></section><section className="panel detail-panel"><h2>Manage report</h2><label className="form-field">Priority<select value={priority} onChange={e => setPriority(e.target.value)}>{['CRITICAL','HIGH','MEDIUM','LOW'].map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label><label className="form-field">Status<select value={status} onChange={e => setStatus(e.target.value)}>{['NEW','OPEN','IN_PROGRESS','AWAITING_INFORMATION','RESOLVED','CLOSED','REOPENED'].map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label><button className="button primary" onClick={() => void saveUpdate()} disabled={saving}>Save report changes</button><h2>Device &amp; diagnostics</h2><Detail label="Hostname" value={String(device.hostname || 'Not available')} /><Detail label="Installation" value={String(device.installation_id || report.installationId || 'Not available')} /><Detail label="Module" value={report.applicationModule || 'Not provided'} /><Detail label="Error code" value={report.errorCode || 'Not provided'} /></section></div><div className="detail-grid"><section className="panel detail-panel"><h2>Conversation</h2>{data.messages.length ? data.messages.map(item => <div className="conversation-item" key={item.id}><strong>{item.authorName || item.authorType}</strong><small>{new Date(item.createdAt).toLocaleString()}</small><p>{item.message}</p></div>) : <div className="empty-state">No messages yet.</div>}<textarea value={message} onChange={e => setMessage(e.target.value)} placeholder="Write a response to the customer…" /><button className="button primary" onClick={() => void sendMessage()} disabled={saving || !message.trim()}>Send response</button></section><section className="panel detail-panel"><h2>Private developer notes</h2>{data.notes.length ? data.notes.map(item => <div className="conversation-item private" key={item.id}><small>{new Date(item.createdAt).toLocaleString()}</small><p>{item.note}</p></div>) : <div className="empty-state">No private notes yet.</div>}<textarea value={note} onChange={e => setNote(e.target.value)} placeholder="Only developers can see this note…" /><button className="button secondary" onClick={() => void saveNote()} disabled={saving || !note.trim()}>Add private note</button><h2>History</h2>{data.history.map(item => <div className="history-item" key={item.id}><small>{new Date(item.createdAt).toLocaleString()}</small><span>{label(item.previousStatus || 'Created')} → {label(item.newStatus)}</span></div>)}</section></div></section>;
+  return <section className="dashboard-content report-details-view"><button className="button secondary small-button" onClick={onBack}>← Back to Reports</button><div className="dashboard-heading"><div><span className="eyebrow">Report Details</span><h1>{report.title}</h1><p>{report.reference} · {label(report.category)}</p></div><span className={`report-status ${report.status.toLowerCase()}`}>{label(report.status)}</span></div>{error && <div className="connection-warning"><span>!</span><span>{error}</span></div>}<div className="detail-grid"><section className="panel detail-panel"><h2>Description</h2><p className="report-description">{report.description || 'No description supplied.'}</p><h2>Company &amp; user</h2><Detail label="Application" value={`${report.applicationName} ${report.applicationVersion || ''}`} /><Detail label="Company" value={report.companyName} /><Detail label="Branch" value={report.branchName} /><Detail label="Reporting user" value={report.reportingUserName || report.reportingUserId || 'Not provided'} /><Detail label="Role" value={report.reportingUserRole || 'Not provided'} /></section><section className="panel detail-panel"><h2>Manage report</h2><label className="form-field">Priority<select value={priority} onChange={e => setPriority(e.target.value)}>{['CRITICAL','HIGH','MEDIUM','LOW'].map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label><label className="form-field">Status<select value={status} onChange={e => setStatus(e.target.value)}>{['NEW','OPEN','IN_PROGRESS','AWAITING_INFORMATION','RESOLVED','CLOSED','REOPENED'].map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label><button className="button primary" onClick={() => void saveUpdate()} disabled={saving}>Save report changes</button><h2>Device &amp; diagnostics</h2><Detail label="Hostname" value={String(device.hostname || 'Not available')} /><Detail label="Installation" value={String(device.installation_id || report.installationId || 'Not available')} /><Detail label="Module" value={report.applicationModule || 'Not provided'} /><Detail label="Error code" value={report.errorCode || 'Not provided'} /></section></div><section className="panel detail-panel" style={{ marginBottom: 20 }}>
+  <h2>Attachments ({data.attachments.length})</h2>
+
+  {data.attachments.length === 0 ? (
+    <p>No attachments.</p>
+  ) : (
+    <div style={{
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+      gap: 16,
+      marginTop: 16,
+    }}>
+      {data.attachments.map(item => (
+        <div key={item.id} style={{
+          border: '1px solid #dbe3ef',
+          borderRadius: 12,
+          padding: 12,
+        }}>
+          {item.signedUrl && item.contentType?.startsWith('image/') && (
+            <img
+              src={item.signedUrl}
+              alt={item.fileName}
+              style={{
+                width: '100%',
+                height: 220,
+                objectFit: 'contain',
+                background: '#f1f5f9',
+                borderRadius: 8,
+              }}
+            />
+          )}
+
+          <p style={{ overflowWrap: 'anywhere' }}>
+            <strong>{item.fileName}</strong>
+          </p>
+
+          <small>
+            {item.contentType} - {(item.fileSize / 1024).toFixed(1)} KB
+          </small>
+
+          {item.accessError && (
+            <p style={{ color: '#b91c1c' }}>
+              {item.accessError}
+            </p>
+          )}
+
+          <div style={{
+            display: 'flex',
+            gap: 12,
+            marginTop: 12,
+          }}>
+            {item.signedUrl && (
+              <a
+                href={item.signedUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                View image
+              </a>
+            )}
+
+            {item.downloadUrl && (
+              <a href={item.downloadUrl}>
+                Download
+              </a>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  )}
+</section>
+<div className="detail-grid"><section className="panel detail-panel"><h2>Conversation</h2>{data.messages.length ? data.messages.map(item => <div className="conversation-item" key={item.id}><strong>{item.authorName || item.authorType}</strong><small>{new Date(item.createdAt).toLocaleString()}</small><p>{item.message}</p></div>) : <div className="empty-state">No messages yet.</div>}<textarea value={message} onChange={e => setMessage(e.target.value)} placeholder="Write a response to the customer…" /><button className="button primary" onClick={() => void sendMessage()} disabled={saving || !message.trim()}>Send response</button></section><section className="panel detail-panel"><h2>Private developer notes</h2>{data.notes.length ? data.notes.map(item => <div className="conversation-item private" key={item.id}><small>{new Date(item.createdAt).toLocaleString()}</small><p>{item.note}</p></div>) : <div className="empty-state">No private notes yet.</div>}<textarea value={note} onChange={e => setNote(e.target.value)} placeholder="Only developers can see this note…" /><button className="button secondary" onClick={() => void saveNote()} disabled={saving || !note.trim()}>Add private note</button><h2>History</h2>{data.history.map(item => <div className="history-item" key={item.id}><small>{new Date(item.createdAt).toLocaleString()}</small><span>{label(item.previousStatus || 'Created')} → {label(item.newStatus)}</span></div>)}</section></div></section>;
 }
 function Detail({ label: title, value }: { label: string; value: string }) { return <div className="detail-row"><span>{title}</span><strong>{value}</strong></div>; }

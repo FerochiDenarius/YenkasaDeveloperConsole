@@ -34,7 +34,7 @@ export type FeedbackRow = {
 };
 export type FeedbackPage = { total: number; rows: FeedbackRow[]; stats: FeedbackStats; filters: FeedbackFilters; refreshedAt: string };
 export type FeedbackMessage = { id: string; authorType: string; authorId: string | null; authorName: string | null; message: string; createdAt: string };
-export type FeedbackAttachment = { id: string; fileName: string; contentType: string; fileSize: number; storagePath: string; createdAt: string };
+export type FeedbackAttachment = { id: string; fileName: string; contentType: string; fileSize: number; storagePath: string; createdAt: string; signedUrl?: string | null; downloadUrl?: string | null; accessError?: string | null };
 export type FeedbackHistory = { id: string; actorType: string; actorId: string | null; previousStatus: string | null; newStatus: string; previousPriority: string | null; newPriority: string | null; reason: string | null; createdAt: string };
 export type FeedbackNote = { id: string; developerId: string; note: string; createdAt: string };
 export type FeedbackDetails = { report: FeedbackRow & { reportingUserId: string | null; reportingUserName: string | null; reportingUserRole: string | null; deviceMetadata: Record<string, unknown>; resolutionSummary: string | null; fixedVersion: string | null; workaround: string | null }; messages: FeedbackMessage[]; attachments: FeedbackAttachment[]; notes: FeedbackNote[]; history: FeedbackHistory[] };
