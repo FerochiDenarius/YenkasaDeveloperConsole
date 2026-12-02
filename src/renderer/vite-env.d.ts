@@ -17,6 +17,9 @@ interface Window {
     updateFeedback: (payload: { id: string; update: { status?: string; priority?: string; resolutionSummary?: string; fixedVersion?: string; workaround?: string; reason?: string } }) => Promise<void>;
     addFeedbackNote: (payload: { id: string; note: string }) => Promise<void>;
     addFeedbackMessage: (payload: { id: string; message: string }) => Promise<void>;
+    listEnrollmentTokens: () => Promise<import('../shared/enrollment').EnrollmentTokenRow[]>;
+    createEnrollmentToken: (payload: import('../shared/enrollment').CreateEnrollmentToken) => Promise<import('../shared/enrollment').CreatedEnrollmentToken>;
+    revokeEnrollmentToken: (id: string) => Promise<void>;
     openExternal: (url: string) => Promise<void>;
   };
 }

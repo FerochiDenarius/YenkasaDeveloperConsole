@@ -3,6 +3,7 @@ import type { DashboardData, DashboardFilters } from '../shared/dashboard';
 import type { CompaniesPage, CompanyFilters } from '../shared/companies';
 import type { InstallationDetails, InstallationFilters, InstallationsPage } from '../shared/installations';
 import type { FeedbackDetails, FeedbackFilters, FeedbackPage } from '../shared/feedback';
+import type { CreateEnrollmentToken, CreatedEnrollmentToken, EnrollmentTokenRow } from '../shared/enrollment';
 
 contextBridge.exposeInMainWorld('developerConsole', {
   appInfo: () => ipcRenderer.invoke('app:info'),
@@ -22,5 +23,8 @@ contextBridge.exposeInMainWorld('developerConsole', {
   updateFeedback: (payload: { id: string; update: { status?: string; priority?: string; resolutionSummary?: string; fixedVersion?: string; workaround?: string; reason?: string } }) => ipcRenderer.invoke('feedback:update', payload),
   addFeedbackNote: (payload: { id: string; note: string }) => ipcRenderer.invoke('feedback:add-note', payload),
   addFeedbackMessage: (payload: { id: string; message: string }) => ipcRenderer.invoke('feedback:add-message', payload),
+  listEnrollmentTokens: () => ipcRenderer.invoke('enrollment:list') as Promise<EnrollmentTokenRow[]>,
+  createEnrollmentToken: (payload: CreateEnrollmentToken) => ipcRenderer.invoke('enrollment:create', payload) as Promise<CreatedEnrollmentToken>,
+  revokeEnrollmentToken: (id: string) => ipcRenderer.invoke('enrollment:revoke', id) as Promise<void>,
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
 });

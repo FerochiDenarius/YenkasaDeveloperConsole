@@ -7,11 +7,37 @@ async function assertDeveloper(supabase: SupabaseClient) {
 }
 
 const mapRow = (row: any): FeedbackRow => ({
-  id: row.id, reference: row.report_reference, title: row.title, description: row.description || '', category: row.category,
-  originalSeverity: row.original_severity || row.severity || 'MEDIUM', priority: row.priority || row.severity || 'MEDIUM', status: row.status,
-  submittedAt: row.submitted_at, applicationName: row.application_name || 'Unknown application', applicationKey: row.application_key || '', applicationVersion: row.application_version || null,
-  companyId: row.company_id || null, companyName: row.company_name || 'Unknown company', branchId: row.branch_id || null, branchName: row.branch_name || 'Unknown branch', installationId: row.installation_id || null,
-  errorCode: row.error_code || null, applicationModule: row.application_module || null,
+  id: row.id,
+  reference: row.reference ?? row.report_reference,
+  title: row.title,
+  description: row.description ?? '',
+  category: row.category,
+  originalSeverity: row.originalSeverity ?? row.original_severity ?? row.severity ?? 'MEDIUM',
+  priority: row.priority ?? row.severity ?? 'MEDIUM',
+  status: row.status,
+  submittedAt: row.submittedAt ?? row.submitted_at,
+  applicationName: row.applicationName ?? row.application_name ?? 'Unknown application',
+  applicationKey: row.applicationKey ?? row.application_key ?? '',
+  applicationVersion: row.applicationVersion ?? row.application_version ?? null,
+  companyId: row.companyId ?? row.company_id ?? null,
+  companyName: row.companyName ?? row.company_name ?? 'Unknown company',
+  branchId: row.branchId ?? row.branch_id ?? null,
+  branchName: row.branchName ?? row.branch_name ??
+    ((row.branchId ?? row.branch_id) ? 'Unknown branch' : 'Not assigned'),
+  installationId: row.installationId ?? row.installation_id ?? null,
+  errorCode: row.errorCode ?? row.error_code ?? null,
+  applicationModule: row.applicationModule ?? row.application_module ?? null,
+});
+
+const mapDetails = (row: any): FeedbackDetails['report'] => ({
+  ...mapRow(row),
+  reportingUserId: row.reportingUserId ?? row.reporting_user_id ?? null,
+  reportingUserName: row.reportingUserName ?? row.reporting_user_name ?? null,
+  reportingUserRole: row.reportingUserRole ?? row.reporting_user_role ?? null,
+  deviceMetadata: row.deviceMetadata ?? row.device_metadata ?? {},
+  resolutionSummary: row.resolutionSummary ?? row.resolution_summary ?? null,
+  fixedVersion: row.fixedVersion ?? row.fixed_version ?? null,
+  workaround: row.workaround ?? null,
 });
 
 export async function loadFeedback(supabase: SupabaseClient, filters: FeedbackFilters): Promise<FeedbackPage> {
@@ -32,7 +58,7 @@ export async function loadFeedbackDetails(supabase: SupabaseClient, id: string):
   const { data, error } = await supabase.rpc('developer_feedback_details', { p_report_id: id });
   if (error) throw new Error(error.message);
   const result = (data || {}) as any;
-  return { report: mapRow(result.report || {}) as FeedbackDetails['report'], messages: result.messages || [], attachments: result.attachments || [], notes: result.notes || [], history: result.history || [] };
+  return { report: mapDetails(result.report || {}), messages: result.messages || [], attachments: result.attachments || [], notes: result.notes || [], history: result.history || [] };
 }
 
 export async function updateFeedback(supabase: SupabaseClient, id: string, update: { status?: string; priority?: string; resolutionSummary?: string; fixedVersion?: string; workaround?: string; reason?: string }) {

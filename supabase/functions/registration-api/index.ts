@@ -9,8 +9,8 @@ const heartbeatRetentionMs = 90 * 24 * 60 * 60 * 1000;
 
 async function rateLimit(installationId: string, bucket: string) {
   const { data, error } = await supabase.rpc('consume_telemetry_rate_limit', { p_key: `${bucket}:${installationId}`, p_limit: 180, p_window_seconds: 60 });
-  if (error) return true;
-  return data !== false;
+  if (error) return false;
+  return data === true;
 }
 
 async function requestBody(request: Request) {
@@ -26,36 +26,48 @@ async function appByKey(applicationKey: string) {
 }
 
 async function enroll(payload: any) {
-  if (!payload?.enrollment_token || !payload?.application_key || !payload?.company?.source_company_id || !payload?.company?.company_name || !payload?.installation?.installation_id) return json({ error: 'invalid enrollment payload' }, 400);
-  const application = await appByKey(payload.application_key);
-  const tokenHash = await sha256(payload.enrollment_token);
-  const { data: token } = await supabase.from('enrollment_tokens').select('id,application_id,expires_at,max_uses,used_count,revoked_at').eq('token_hash', tokenHash).eq('application_id', application.id).maybeSingle();
-  if (!token || token.revoked_at || new Date(token.expires_at) <= new Date() || token.used_count >= token.max_uses) return json({ error: 'invalid or expired enrollment token' }, 401);
-  const { data: companyApp } = await supabase.from('company_applications').select('company_id').eq('application_id', application.id).eq('source_company_id', String(payload.company.source_company_id)).maybeSingle();
-  let companyId = companyApp?.company_id;
-  if (!companyId) {
-    const company = await supabase.from('registered_companies').insert({ application_id: application.id, company_key: `${application.application_key}:${payload.company.source_company_id}`, company_name: payload.company.company_name, industry: payload.company.industry || null, country: payload.company.country || null, contact_email: payload.company.contact_email || null }).select('id').single();
-    if (company.error) return json({ error: 'company registration failed' }, 500);
-    companyId = company.data.id;
-    await supabase.from('company_applications').insert({ company_id: companyId, application_id: application.id, source_company_id: String(payload.company.source_company_id) });
+  if (!payload?.enrollment_token ||
+      !payload?.application_key ||
+      !payload?.company?.source_company_id ||
+      !payload?.company?.company_name ||
+      !payload?.installation?.installation_id) {
+    return json({ error: 'invalid enrollment payload' }, 400);
   }
-  let branchId: string | null = null;
-  if (payload.branch?.source_branch_id) {
-    const branch = await supabase.from('registered_branches').upsert({ company_id: companyId, branch_key: String(payload.branch.source_branch_id), branch_name: payload.branch.branch_name || payload.branch.branch_code || 'Branch' }, { onConflict: 'company_id,branch_key' }).select('id').single();
-    if (branch.error) return json({ error: 'branch registration failed' }, 500);
-    branchId = branch.data.id;
-  }
-  const installation = await supabase.from('registered_installations').upsert({ installation_key: String(payload.installation.installation_id), application_id: application.id, company_id: companyId, branch_id: branchId, platform: payload.installation.platform || 'unknown', version: payload.application_version || null, device_hostname: payload.installation.hostname || null, operating_system: payload.installation.operating_system || payload.installation.platform || null, operating_system_version: payload.installation.operating_system_version || payload.installation.platform_version || null, system_architecture: payload.installation.architecture || null, last_metadata_at: new Date().toISOString(), last_seen_at: new Date().toISOString() }, { onConflict: 'installation_key' }).select('id').single();
-  if (installation.error) return json({ error: 'installation registration failed' }, 500);
+
   const installationSecret = randomSecret();
-  await supabase.from('registration_credentials').insert({ installation_id: installation.data.id, credential_hash: await sha256(installationSecret) });
-  await supabase.from('installation_heartbeats').upsert({ installation_id: installation.data.id, last_seen_at: new Date().toISOString(), application_version: payload.application_version || null, platform: payload.installation.platform || null, health_status: 'OK' });
-  await supabase.from('installation_heartbeat_history').insert({ installation_id: installation.data.id, received_at: new Date().toISOString(), application_version: payload.application_version || null, platform: payload.installation.platform || null, health_status: 'OK' });
-  const auditPayload = { ...payload };
-  delete auditPayload.enrollment_token;
-  await supabase.from('registration_events').insert({ event_id: crypto.randomUUID(), event_type: 'ENROLLMENT', application_id: application.id, company_id: companyId, branch_id: branchId, installation_id: installation.data.id, source_company_id: String(payload.company.source_company_id), source_branch_id: payload.branch?.source_branch_id ? String(payload.branch.source_branch_id) : null, payload: auditPayload });
-  await supabase.from('enrollment_tokens').update({ used_count: token.used_count + 1 }).eq('id', token.id);
-  return json({ central_company_id: companyId, central_branch_id: branchId, installation_key: installationSecret });
+  const tokenHash = await sha256(payload.enrollment_token);
+  const credentialHash = await sha256(installationSecret);
+
+  const safePayload = { ...payload };
+  delete safePayload.enrollment_token;
+
+  const { data, error } = await supabase.rpc(
+    'register_installation_atomic',
+    {
+      p_payload: safePayload,
+      p_token_hash: tokenHash,
+      p_credential_hash: credentialHash
+    }
+  );
+
+  if (error) {
+    const status =
+      error.code === '42501' ? 401 :
+      error.code === '23505' ? 409 :
+      error.code === '22023' ? 400 : 500;
+
+    return json({ error: 'Installation enrollment failed' }, status);
+  }
+
+  if (!data?.installation_id || !data?.central_company_id) {
+    return json({ error: 'Enrollment was not confirmed' }, 500);
+  }
+
+  return json({
+    central_company_id: data.central_company_id,
+    central_branch_id: data.central_branch_id,
+    installation_key: installationSecret
+  });
 }
 
 async function telemetry(request: Request, payload: any) {
@@ -65,7 +77,7 @@ async function telemetry(request: Request, payload: any) {
   const { data: credential } = await supabase.from('registration_credentials').select('id,installation_id,revoked_at,expires_at').eq('credential_hash', await sha256(installationKey)).maybeSingle();
   if (!credential || credential.revoked_at || (credential.expires_at && new Date(credential.expires_at) <= new Date())) return json({ error: 'invalid installation credential' }, 401);
   if (!await rateLimit(credential.installation_id, 'telemetry')) return json({ error: 'Too many telemetry requests. Please retry shortly.' }, 429);
-  const duplicate = await supabase.from('telemetry_events').select('id').eq('event_id', eventId).maybeSingle();
+  const duplicate = await supabase.from('telemetry_events').select('id').eq('event_id', eventId).eq('installation_id', credential.installation_id).maybeSingle();
   if (duplicate.data) return json({ accepted: true, duplicate: true });
   const { data: installation } = await supabase.from('registered_installations').select('id,application_id,company_id,branch_id').eq('id', credential.installation_id).single();
   if (!installation) return json({ error: 'installation not found' }, 404);
@@ -114,8 +126,8 @@ async function telemetry(request: Request, payload: any) {
   }
   if (eventType === 'FEEDBACK' || eventType === 'ERROR') {
     const severity = eventPayload.severity || 'LOW';
-    await supabase.from('feedback_reports').upsert({
-      report_reference: `TEL-${eventId.slice(0, 12)}`,
+    const { error: feedbackError } = await supabase.from('feedback_reports').insert({
+      report_reference: `TEL-${eventId}`,
       application_id: installation.application_id,
       company_id: installation.company_id,
       branch_id: installation.branch_id,
@@ -135,10 +147,54 @@ async function telemetry(request: Request, payload: any) {
       error_code: eventPayload.error_code || null,
       application_module: eventPayload.application_module || eventPayload.component || null,
       source_event_id: eventPayload.source_event_id || eventId,
-    }, { onConflict: 'source_event_id' });
+    });
+    if (feedbackError) {
+      if (feedbackError.code !== '23505') {
+        return json({ error: 'Feedback could not be saved' }, 500);
+      }
+
+      const existing = await supabase.from('feedback_reports')
+        .select('id')
+        .eq('source_event_id', eventPayload.source_event_id || eventId)
+        .eq('installation_id', installation.id)
+        .eq('company_id', installation.company_id)
+        .eq('application_id', installation.application_id)
+        .maybeSingle();
+
+      if (existing.error) {
+        return json({ error: 'Feedback verification failed' }, 500);
+      }
+
+      if (!existing.data) {
+        return json({ error: 'Feedback event identity conflict' }, 409);
+      }
+    }
   }
   const { error: eventError } = await supabase.from('telemetry_events').insert({ event_id: eventId, event_type: eventType, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, installation_id: installation.id, payload: eventPayload });
-  if (eventError && !String(eventError.message || '').toLowerCase().includes('duplicate')) return json({ error: 'telemetry event could not be saved' }, 400);
+  if (eventError) {
+    if (eventError.code !== '23505') {
+      return json({ error: 'Telemetry event could not be saved' }, 500);
+    }
+
+    const existingEvent = await supabase.from('telemetry_events')
+      .select('id')
+      .eq('event_id', eventId)
+      .eq('installation_id', installation.id)
+      .eq('company_id', installation.company_id)
+      .eq('application_id', installation.application_id)
+      .eq('event_type', eventType)
+      .maybeSingle();
+
+    if (existingEvent.error) {
+      return json({ error: 'Telemetry verification failed' }, 500);
+    }
+
+    if (!existingEvent.data) {
+      return json({ error: 'Telemetry event identity conflict' }, 409);
+    }
+
+    return json({ accepted: true, duplicate: true });
+  }
   await supabase.from('registration_credentials').update({ last_used_at: new Date().toISOString() }).eq('id', credential.id);
   return json({ accepted: true, duplicate: false });
 }
@@ -153,23 +209,45 @@ async function feedback(request: Request, payload: any) {
   const { data: installation } = await supabase.from('registered_installations').select('id,application_id,company_id,branch_id').eq('id', credential.installation_id).single();
   if (!installation) return json({ error: 'installation not found' }, 404);
   const value = payload.payload?.payload || payload.payload || {};
-  const { data: processedEvent } = await supabase.from('telemetry_events').select('id').eq('event_id', eventId).maybeSingle();
-  if (processedEvent) return json({ accepted: true, duplicate: true });
   if (payload.event_type === 'FEEDBACK_REPLY') {
-    const { data: report } = await supabase.from('feedback_reports').select('id,reporting_user_id').eq('id', value.report_id).eq('company_id', installation.company_id).eq('installation_id', installation.id).maybeSingle();
-    if (!report) return json({ error: 'report is not available for this installation' }, 403);
-    if (!value.author_id || value.author_id !== report.reporting_user_id) return json({ error: 'report is not available for this user' }, 403);
-    const { data: message, error } = await supabase.from('feedback_messages').insert({ report_id: report.id, author_type: 'CUSTOMER', author_id: value.author_id || null, author_name: value.author_name || null, message: String(value.message || '').trim() }).select('id').single();
-    if (error) return json({ error: 'response could not be saved' }, 400);
-    await supabase.from('telemetry_events').upsert({ event_id: eventId, event_type: payload.event_type, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, installation_id: installation.id, payload: value }, { onConflict: 'event_id' });
-    return json({ accepted: true, message_id: message.id });
+    const { data: messageId, error } = await supabase.rpc(
+      'record_customer_feedback_reply',
+      {
+        p_installation_id: installation.id,
+        p_event_id: eventId,
+        p_report_id: value.report_id,
+        p_author_id: value.author_id || null,
+        p_author_name: value.author_name || null,
+        p_message: String(value.message || '').trim()
+      }
+    );
+
+    if (error) {
+      const status =
+        error.code === '42501' ? 403 :
+        error.code === '23505' ? 409 :
+        ['22023', '22P02'].includes(error.code) ? 400 : 500;
+
+      return json({ error: 'Feedback reply could not be saved' }, status);
+    }
+
+    if (!messageId) {
+      return json({ error: 'Feedback reply was not confirmed' }, 500);
+    }
+
+    return json({ accepted: true, message_id: messageId });
   }
+
   if (payload.event_type === 'FEEDBACK_ACKNOWLEDGE') {
     const { data: message } = await supabase.from('feedback_messages').select('id,report_id').eq('id', value.message_id).maybeSingle();
     if (!message) return json({ error: 'message not found' }, 404);
     const { data: report } = await supabase.from('feedback_reports').select('id').eq('id', message.report_id).eq('company_id', installation.company_id).eq('installation_id', installation.id).maybeSingle();
     if (!report) return json({ error: 'message is not available for this installation' }, 403);
-    await supabase.from('feedback_delivery_receipts').upsert({ message_id: message.id, recipient_id: value.recipient_id || installation.id, delivered_at: value.delivered_at || new Date().toISOString(), read_at: value.read_at || null }, { onConflict: 'message_id,recipient_id' });
+    const { error: receiptError } = await supabase.from('feedback_delivery_receipts').upsert({ message_id: message.id, recipient_id: value.recipient_id || installation.id, delivered_at: value.delivered_at || new Date().toISOString(), read_at: value.read_at || null }, { onConflict: 'message_id,recipient_id' });
+
+    if (receiptError) {
+      return json({ error: 'Delivery receipt could not be saved' }, 500);
+    }
     return json({ accepted: true });
   }
   if (payload.event_type === 'FEEDBACK_SYNC') {
@@ -211,10 +289,10 @@ async function feedback(request: Request, payload: any) {
   if (payload.event_type !== 'FEEDBACK') return json({ error: 'unsupported feedback event' }, 400);
   const severity = value.severity || 'LOW';
   const sourceEventId = value.source_event_id || eventId;
-  const { data: existingReport } = await supabase.from('feedback_reports').select('id,report_reference').eq('source_event_id', sourceEventId).maybeSingle();
+  const { data: existingReport } = await supabase.from('feedback_reports').select('id,report_reference').eq('source_event_id', sourceEventId).eq('installation_id', installation.id).eq('company_id', installation.company_id).maybeSingle();
   if (existingReport) return json({ accepted: true, duplicate: true, report_id: existingReport.id, report_reference: existingReport.report_reference });
   const { data: report, error } = await supabase.from('feedback_reports').insert({
-    report_reference: `TEL-${eventId.slice(0, 12)}`, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, installation_id: installation.id,
+    report_reference: `TEL-${eventId}`, application_id: installation.application_id, company_id: installation.company_id, branch_id: installation.branch_id, installation_id: installation.id,
     category: value.category || 'GENERAL_FEEDBACK', title: value.title || 'Customer feedback', description: value.description || null, severity, original_severity: severity, priority: severity, status: 'NEW',
     reporting_user_id: value.reporting_user_id || null, reporting_user_name: value.reporting_user_name || null, reporting_user_role: value.reporting_user_role || null,
     application_version: value.application_version || payload.application_version || null, device_metadata: value.device_metadata || {}, error_code: value.error_code || null, application_module: value.application_module || null, source_event_id: sourceEventId,

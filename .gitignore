@@ -8,3 +8,21 @@ release/
 *.log
 .DS_Store
 supabase/.temp/
+
+# Python generated files
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+
+# Local source backups
+*.backup-*
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Operating system metadata
+.DS_Store
+._*
