@@ -34,4 +34,4 @@ export type InstallationRow = {
 
 export type InstallationsStats = { total: number; recentlyConnected: number; notRecentlySeen: number; windows: number; macos: number; outdated: number };
 export type InstallationsPage = { total: number; stats: InstallationsStats; rows: InstallationRow[]; refreshedAt: string };
-export type InstallationDetails = { installation: InstallationRow; heartbeats: { receivedAt: string; version: string; platform: string; health: string }[]; activity: { type: string; receivedAt: string; detail: string }[]; feedbackCount: number; errorCount: number };
+export type InstallationDetails = { accounts?: { accountId: string; role: string; registeredAt: string }[]; accountsError?: string; installation: InstallationRow; heartbeats: { receivedAt: string; version: string; platform: string; health: string }[]; activity: { type: string; receivedAt: string; detail: string }[]; feedbackCount: number; errorCount: number };
