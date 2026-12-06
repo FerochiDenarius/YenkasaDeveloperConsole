@@ -23,5 +23,6 @@ export async function loadInstallationDetails(supabase: SupabaseClient, id: stri
   const { data, error } = await supabase.rpc('developer_installation_details', { p_installation_id: id });
   if (error) throw new Error(error.message);
   const result = (data || {}) as any;
-  return { installation: mapRow(result.installation || {}), heartbeats: result.heartbeats || [], activity: result.activity || [], feedbackCount: result.feedbackCount || 0, errorCount: result.errorCount || 0 };
+  const accounts = await supabase.rpc('developer_installation_accounts', { p_installation_id: id });
+  return { accounts: accounts.error ? undefined : accounts.data || [], accountsError: accounts.error ? 'Account registrations could not be loaded.' : undefined, installation: mapRow(result.installation || {}), heartbeats: result.heartbeats || [], activity: result.activity || [], feedbackCount: result.feedbackCount || 0, errorCount: result.errorCount || 0 };
 }
