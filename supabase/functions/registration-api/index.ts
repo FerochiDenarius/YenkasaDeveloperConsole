@@ -45,7 +45,12 @@ async function enroll(payload: any) {
     if (branch.error) return json({ error: 'branch registration failed' }, 500);
     branchId = branch.data.id;
   }
-  const installation = await supabase.from('registered_installations').upsert({ installation_key: String(payload.installation.installation_id), application_id: application.id, company_id: companyId, branch_id: branchId, platform: payload.installation.platform || 'unknown', version: payload.application_version || null, device_hostname: payload.installation.hostname || null, operating_system: payload.installation.operating_system || payload.installation.platform || null, operating_system_version: payload.installation.operating_system_version || payload.installation.platform_version || null, system_architecture: payload.installation.architecture || null, last_metadata_at: new Date().toISOString(), last_seen_at: new Date().toISOString() }, { onConflict: 'installation_key' }).select('id').single();
+  // Recovery uses a new installation identity. Never overwrite an existing
+  // installation or issue replacement credentials based on its public UUID.
+  const { data: existingInstallation, error: lookupError } = await supabase.from('registered_installations').select('id').eq('installation_key', String(payload.installation.installation_id)).maybeSingle();
+  if (lookupError) return json({ error: 'installation lookup unavailable' }, 503);
+  if (existingInstallation) return json({ error: 'installation already enrolled; use existing credentials or authorized recovery' }, 409);
+  const installation = await supabase.from('registered_installations').insert({ installation_key: String(payload.installation.installation_id), application_id: application.id, company_id: companyId, branch_id: branchId, platform: payload.installation.platform || 'unknown', version: payload.application_version || null, device_hostname: payload.installation.hostname || null, operating_system: payload.installation.operating_system || payload.installation.platform || null, operating_system_version: payload.installation.operating_system_version || payload.installation.platform_version || null, system_architecture: payload.installation.architecture || null, last_metadata_at: new Date().toISOString(), last_seen_at: new Date().toISOString() }).select('id').single();
   if (installation.error) return json({ error: 'installation registration failed' }, 500);
   const installationSecret = randomSecret();
   await supabase.from('registration_credentials').insert({ installation_id: installation.data.id, credential_hash: await sha256(installationSecret) });
