@@ -223,11 +223,27 @@ async function feedback(request: Request, payload: any) {
   return json({ accepted: true, report_id: report.id, report_reference: report.report_reference });
 }
 
+// Read-only authorization: telemetry credentials do not themselves grant workspace access.
+async function deviceAuthorization(request: Request, payload: any) {
+  const secret = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  if (!secret || !payload?.installation_id || !payload?.application_key) return json({ error: 'missing installation authentication' }, 401);
+  const { data: credential, error: credentialError } = await supabase.from('registration_credentials').select('installation_id,revoked_at,expires_at').eq('credential_hash', await sha256(secret)).maybeSingle();
+  if (credentialError) return json({ error: 'authorization unavailable' }, 503);
+  if (!credential || credential.revoked_at || (credential.expires_at && new Date(credential.expires_at) <= new Date())) return json({ authorized: false, reason: 'INVALID_CREDENTIAL' }, 401);
+  const application = await appByKey(payload.application_key);
+  const { data: installation, error } = await supabase.from('registered_installations').select('id,installation_key,application_id,company_id,activation_status').eq('id', credential.installation_id).eq('application_id', application.id).eq('installation_key', String(payload.installation_id)).maybeSingle();
+  if (error) return json({ error: 'authorization unavailable' }, 503);
+  if (!installation) return json({ authorized: false, reason: 'INSTALLATION_MISMATCH' }, 403);
+  const status = String(installation.activation_status || 'UNKNOWN').toUpperCase();
+  return json({ authorized: status === 'ACTIVE' || status === 'ACTIVATED', activation_status: status, installation_id: installation.installation_key, central_company_id: installation.company_id, checked_at: new Date().toISOString() });
+}
+
 Deno.serve(async (request) => {
   try {
     const path = new URL(request.url).pathname.replace(/\/$/, '');
     const payload = await requestBody(request);
     if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);
+    if (path.endsWith('/v1/device-authorization')) return await deviceAuthorization(request, payload);
     if (path.endsWith('/v1/enrollment')) return await enroll(payload);
     if (path.endsWith('/v1/feedback')) return await feedback(request, payload);
     if (path.endsWith('/v1/telemetry')) return await telemetry(request, payload);
