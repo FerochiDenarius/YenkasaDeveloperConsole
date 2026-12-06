@@ -29,8 +29,13 @@ async function enroll(payload: any) {
   if (!payload?.enrollment_token || !payload?.application_key || !payload?.company?.source_company_id || !payload?.company?.company_name || !payload?.installation?.installation_id) return json({ error: 'invalid enrollment payload' }, 400);
   const application = await appByKey(payload.application_key);
   const tokenHash = await sha256(payload.enrollment_token);
-  const { data: token } = await supabase.from('enrollment_tokens').select('id,application_id,expires_at,max_uses,used_count,revoked_at').eq('token_hash', tokenHash).eq('application_id', application.id).maybeSingle();
-  if (!token || token.revoked_at || new Date(token.expires_at) <= new Date() || token.used_count >= token.max_uses) return json({ error: 'invalid or expired enrollment token' }, 401);
+  const { data: claimedToken, error: claimError } = await supabase.rpc('claim_device_enrollment_token', {
+    p_token_hash: tokenHash,
+    p_application_id: application.id,
+    p_source_company_id: String(payload.company.source_company_id),
+  });
+  if (claimError) return json({ error: 'enrollment authorization unavailable' }, 503);
+  if (!claimedToken) return json({ error: 'invalid, expired, exhausted or out-of-scope enrollment token' }, 401);
   const { data: companyApp } = await supabase.from('company_applications').select('company_id').eq('application_id', application.id).eq('source_company_id', String(payload.company.source_company_id)).maybeSingle();
   let companyId = companyApp?.company_id;
   if (!companyId) {
@@ -59,7 +64,6 @@ async function enroll(payload: any) {
   const auditPayload = { ...payload };
   delete auditPayload.enrollment_token;
   await supabase.from('registration_events').insert({ event_id: crypto.randomUUID(), event_type: 'ENROLLMENT', application_id: application.id, company_id: companyId, branch_id: branchId, installation_id: installation.data.id, source_company_id: String(payload.company.source_company_id), source_branch_id: payload.branch?.source_branch_id ? String(payload.branch.source_branch_id) : null, payload: auditPayload });
-  await supabase.from('enrollment_tokens').update({ used_count: token.used_count + 1 }).eq('id', token.id);
   return json({ central_company_id: companyId, central_branch_id: branchId, installation_key: installationSecret });
 }
 
