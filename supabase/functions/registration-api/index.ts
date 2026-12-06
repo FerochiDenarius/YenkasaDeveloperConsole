@@ -247,11 +247,31 @@ async function deviceAuthorization(request: Request, payload: any) {
   return json({ authorized: status === 'ACTIVE' || status === 'ACTIVATED', activation_status: status, installation_id: installation.installation_key, central_company_id: installation.company_id, checked_at: new Date().toISOString() });
 }
 
+// Installation-reported account registration; never grants school permissions.
+async function registerInstallationAccount(request: Request, payload: any) {
+  const authorization = await deviceAuthorization(request, payload);
+  if (!authorization.ok) return authorization;
+  const decision = await authorization.json();
+  if (!decision.authorized) return json({ error: 'installation is not authorized' }, 403);
+  const accountId = typeof payload.source_account_id === 'string' ? payload.source_account_id.trim() : '';
+  const role = typeof payload.account_role === 'string' ? payload.account_role.trim() : '';
+  if (!accountId || accountId.length > 128 || !role || role.length > 80) return json({ error: 'invalid account identity' }, 400);
+  const { data: installation, error: lookupError } = await supabase.from('registered_installations').select('id').eq('installation_key', decision.installation_id).eq('company_id', decision.central_company_id).maybeSingle();
+  if (lookupError || !installation) return json({ error: 'installation unavailable' }, 503);
+  if (!await rateLimit(installation.id, 'telemetry')) return json({ error: 'Too many requests' }, 429);
+  const { error } = await supabase.from('installation_account_registrations').upsert({
+    installation_id: installation.id, source_account_id: accountId, account_role: role,
+  }, { onConflict: 'installation_id,source_account_id', ignoreDuplicates: true });
+  if (error) return json({ error: 'account registration unavailable' }, 503);
+  return json({ registered: true, installation_id: decision.installation_id, source_account_id: accountId });
+}
+
 Deno.serve(async (request) => {
   try {
     const path = new URL(request.url).pathname.replace(/\/$/, '');
     const payload = await requestBody(request);
     if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);
+    if (path.endsWith('/v1/installation-account')) return await registerInstallationAccount(request, payload);
     if (path.endsWith('/v1/device-authorization')) return await deviceAuthorization(request, payload);
     if (path.endsWith('/v1/enrollment')) return await enroll(payload);
     if (path.endsWith('/v1/feedback')) return await feedback(request, payload);
