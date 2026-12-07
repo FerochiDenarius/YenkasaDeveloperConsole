@@ -335,11 +335,54 @@ async function registerInstallationAccount(request: Request, payload: any) {
   return json({ registered: true, installation_id: decision.installation_id, source_account_id: accountId });
 }
 
+// Dedicated updater diagnostics: never accept free-form logs or client-selected database IDs.
+async function updateDiagnostics(request: Request, payload: any) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const ver = /^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$/;
+  const stages = new Set('startup check_manifest check_feed download locate_installer reconfirm_manifest verify_installer_hashes backend_shutdown installer_handoff backend_recovery restart_health'.split(' '));
+  const events = new Set('updater_initialized stage_started no_update update_available check_failed library_download_completed installer_hashes_verified handoff_requested installation_failed backend_recovered backend_recovery_failed restart_confirmed update_successful interrupted'.split(' '));
+  const codes = new Set('UNKNOWN NETWORK HTTP_ERROR SIGNATURE_INVALID HASH_MISMATCH DISK_SPACE ACCESS_DENIED BACKEND_FAILURE HANDOFF_FAILURE HEALTH_FAILURE'.split(' '));
+  if (payload?.application_key !== 'yenkasa-business-suite' || typeof payload.installation_id !== 'string' ||
+      payload.installation_id.length > 128 || !Array.isArray(payload.events) || payload.events.length < 1 || payload.events.length > 20)
+    return json({ error: 'invalid diagnostic batch' }, 400);
+  const rows = [];
+  for (const e of payload.events) {
+    if (!e || typeof e !== 'object' || Object.keys(e).some(k => !['event_id','attempt_id','current_version','target_version','stage','event','error_code','occurred_at'].includes(k)) ||
+        typeof e.event_id !== 'string' || !uuid.test(e.event_id) || typeof e.attempt_id !== 'string' || !uuid.test(e.attempt_id) ||
+        typeof e.current_version !== 'string' || !ver.test(e.current_version) ||
+        (e.target_version != null && (typeof e.target_version !== 'string' || !ver.test(e.target_version))) ||
+        !stages.has(e.stage) || !events.has(e.event) || (e.error_code != null && !codes.has(e.error_code)) ||
+        typeof e.occurred_at !== 'string' || e.occurred_at.length > 40 || !Number.isFinite(Date.parse(e.occurred_at)) ||
+        Date.parse(e.occurred_at) > Date.now() + 86400000 || Date.parse(e.occurred_at) < Date.now() - 90 * 86400000)
+      return json({ error: 'invalid diagnostic event' }, 400);
+    rows.push({ event_id: e.event_id, attempt_id: e.attempt_id, current_version: e.current_version,
+      target_version: e.target_version ?? null, stage: e.stage, event: e.event,
+      error_code: e.error_code ?? null, occurred_at: new Date(e.occurred_at).toISOString() });
+  }
+  const authorization = await deviceAuthorization(request, payload);
+  if (!authorization.ok) return authorization;
+  const decision = await authorization.json();
+  if (!decision.authorized) return json({ error: 'installation not authorized' }, 403);
+  const secret = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  const { data: credential, error: credentialError } = await supabase.from('registration_credentials')
+    .select('installation_id,revoked_at,expires_at').eq('credential_hash', await sha256(secret)).maybeSingle();
+  if (credentialError) return json({ error: 'authorization unavailable' }, 503);
+  if (!credential || credential.revoked_at || (credential.expires_at && new Date(credential.expires_at) <= new Date()))
+    return json({ error: 'invalid credential' }, 401);
+  if (!await rateLimit(credential.installation_id, 'update-diagnostics')) return json({ error: 'rate limited' }, 429);
+  const { error } = await supabase.from('update_diagnostic_events').upsert(
+    rows.map(row => ({ ...row, installation_id: credential.installation_id })),
+    { onConflict: 'installation_id,event_id', ignoreDuplicates: true });
+  if (error) return json({ error: 'diagnostic storage unavailable' }, 503);
+  return json({ accepted: true, event_ids: rows.map(row => row.event_id) });
+}
+
 Deno.serve(async (request) => {
   try {
     const path = new URL(request.url).pathname.replace(/\/$/, '');
     const payload = await requestBody(request);
     if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);
+    if (path.endsWith('/v1/update-diagnostics')) return await updateDiagnostics(request, payload);
     if (path.endsWith('/v1/installation-account')) return await registerInstallationAccount(request, payload);
     if (path.endsWith('/v1/device-authorization')) return await deviceAuthorization(request, payload);
     if (path.endsWith('/v1/enrollment')) return await enroll(payload);
