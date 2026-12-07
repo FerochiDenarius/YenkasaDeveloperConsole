@@ -335,13 +335,40 @@ async function registerInstallationAccount(request: Request, payload: any) {
   return json({ registered: true, installation_id: decision.installation_id, source_account_id: accountId });
 }
 
+const diagnosticBodyLimit = 16 * 1024;
+
+async function readDiagnosticBody(request: Request): Promise<unknown> {
+  if (Number(request.headers.get('content-length')) > diagnosticBodyLimit) {
+    throw new RangeError('diagnostic payload too large');
+  }
+  if (!request.body) throw new SyntaxError('missing diagnostic payload');
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(diagnosticBodyLimit);
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > diagnosticBodyLimit - length) {
+        void reader.cancel().catch(() => {});
+        throw new RangeError('diagnostic payload too large');
+      }
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)));
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // Dedicated updater diagnostics: never accept free-form logs or client-selected database IDs.
 async function updateDiagnostics(request: Request, payload: any) {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const ver = /^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$/;
   const stages = new Set('startup check_manifest check_feed download locate_installer reconfirm_manifest verify_installer_hashes backend_shutdown installer_handoff backend_recovery restart_health'.split(' '));
   const events = new Set('updater_initialized stage_started no_update update_available check_failed library_download_completed installer_hashes_verified handoff_requested installation_failed backend_recovered backend_recovery_failed restart_confirmed update_successful interrupted'.split(' '));
-  const codes = new Set('UNKNOWN NETWORK HTTP_ERROR SIGNATURE_INVALID HASH_MISMATCH DISK_SPACE ACCESS_DENIED BACKEND_FAILURE HANDOFF_FAILURE HEALTH_FAILURE'.split(' '));
+  const codes = new Set('UNKNOWN NETWORK HTTP_ERROR SIGNATURE_INVALID HASH_MISMATCH DISK_SPACE ACCESS_DENIED BACKEND_FAILURE HANDOFF_FAILURE HEALTH_FAILURE INVALID_METADATA'.split(' '));
   if (payload?.application_key !== 'yenkasa-business-suite' || typeof payload.installation_id !== 'string' ||
       payload.installation_id.length > 128 || !Array.isArray(payload.events) || payload.events.length < 1 || payload.events.length > 20)
     return json({ error: 'invalid diagnostic batch' }, 400);
@@ -380,9 +407,18 @@ async function updateDiagnostics(request: Request, payload: any) {
 Deno.serve(async (request) => {
   try {
     const path = new URL(request.url).pathname.replace(/\/$/, '');
-    const payload = await requestBody(request);
     if (request.method !== 'POST') return json({ error: 'method not allowed' }, 405);
-    if (path.endsWith('/v1/update-diagnostics')) return await updateDiagnostics(request, payload);
+    if (path.endsWith('/v1/update-diagnostics')) {
+      let payload: unknown;
+      try {
+        payload = await readDiagnosticBody(request);
+      } catch (error) {
+        if (error instanceof RangeError) return json({ error: 'diagnostic payload too large' }, 413);
+        return json({ error: 'invalid diagnostic payload' }, 400);
+      }
+      return await updateDiagnostics(request, payload);
+    }
+    const payload = await requestBody(request);
     if (path.endsWith('/v1/installation-account')) return await registerInstallationAccount(request, payload);
     if (path.endsWith('/v1/device-authorization')) return await deviceAuthorization(request, payload);
     if (path.endsWith('/v1/enrollment')) return await enroll(payload);
