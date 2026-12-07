@@ -321,7 +321,7 @@ async function registerInstallationAccount(request: Request, payload: any) {
   const authorization = await deviceAuthorization(request, payload);
   if (!authorization.ok) return authorization;
   const decision = await authorization.json();
-  if (!decision.authorized) return json({ error: 'installation is not authorized' }, 403);
+  if (!decision.authorized) return json({ error: 'installation is not authorized', reason: 'DEVICE_NOT_AUTHORIZED', activation_status: decision.activation_status }, 403);
   const accountId = typeof payload.source_account_id === 'string' ? payload.source_account_id.trim() : '';
   const role = typeof payload.account_role === 'string' ? payload.account_role.trim() : '';
   if (!accountId || accountId.length > 128 || !role || role.length > 80) return json({ error: 'invalid account identity' }, 400);
