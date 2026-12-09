@@ -26,3 +26,5 @@
 :root[data-custom-colors="true"] .dashboard-header{border-bottom:3px solid var(--console-brand-accent)}
 :root[data-custom-colors="true"] .input-wrap:focus-within,:root[data-custom-colors="true"] input:focus-visible,:root[data-custom-colors="true"] select:focus-visible,:root[data-custom-colors="true"] textarea:focus-visible,:root[data-custom-colors="true"] button:focus-visible{outline:2px solid var(--console-brand-accent);outline-offset:2px}
 :root[data-custom-colors="true"] .version-bar-row progress{accent-color:var(--console-brand-primary)}
+
+.brand-mark,.brand-mark.small,:root[data-custom-colors="true"] .brand-mark{background:none;box-shadow:none;overflow:hidden}.brand-mark img{width:100%;height:100%;object-fit:contain;display:block}

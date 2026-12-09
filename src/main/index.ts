@@ -227,11 +227,11 @@ function registerIpc() {
 }
 
 function createWindow() {
-  mainWindow = new BrowserWindow({ width: 1440, height: 900, minWidth: 1120, minHeight: 720, title: 'Yenkasa Developer Console', webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  mainWindow = new BrowserWindow({ width: 1440, height: 900, minWidth: 1120, minHeight: 720, title: 'Yenkasa Developer Console', icon: app.isPackaged ? join(process.resourcesPath, 'branding/logo.png') : join(app.getAppPath(), 'src/renderer/public/branding/logo.png'), webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   if (process.env.ELECTRON_RENDERER_URL) mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
   else mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-app.whenReady().then(async () => { registerIpc(); await restoreSession(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); }); });
+app.whenReady().then(async () => { if (process.platform === 'darwin') app.dock?.setIcon(app.isPackaged ? join(process.resourcesPath, 'branding/logo.png') : join(app.getAppPath(), 'src/renderer/public/branding/logo.png')); registerIpc(); await restoreSession(); createWindow(); app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); }); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

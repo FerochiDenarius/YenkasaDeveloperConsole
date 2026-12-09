@@ -35,7 +35,7 @@ function Icon({ name }: { name: 'cube' | 'chat' | 'alert' | 'building' | 'mail' 
   return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
-function BrandMark({ small = false }: { small?: boolean }) { return <div className={`brand-mark ${small ? 'small' : ''}`}><Icon name="cube" /></div>; }
+function BrandMark({ small = false }: { small?: boolean }) { return <div className={`brand-mark ${small ? 'small' : ''}`}><img src="./branding/logo.png" alt="YK Dev Console" /></div>; }
 
 function ConfigDialog({ config, onClose, onSaved }: { config: Config; onClose: () => void; onSaved: (config: Config) => void }) {
   const [url, setUrl] = useState(config.projectUrl || '');

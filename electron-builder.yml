@@ -6,12 +6,17 @@ directories:
 files:
   - out/**
   - package.json
+extraResources:
+  - from: src/renderer/public/branding/logo.png
+    to: branding/logo.png
 mac:
+  icon: build/icon.icns
   target:
     - dmg
     - zip
   category: public.app-category.business
 win:
+  icon: build/icon.ico
   target:
     - nsis
   artifactName: YenkasaDeveloperConsole-${version}-${arch}.${ext}
