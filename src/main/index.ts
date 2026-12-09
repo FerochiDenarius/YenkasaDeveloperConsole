@@ -15,7 +15,7 @@ import type { FeedbackFilters } from '../shared/feedback';
 import { listEnrollmentTokens, createEnrollmentToken, revokeEnrollmentToken } from './enrollment';
 import type { CreateEnrollmentToken } from '../shared/enrollment';
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.1.1';
 const CONFIG_FILE = 'developer-console-config.json';
 const SESSION_FILE = 'developer-console-session.bin';
 

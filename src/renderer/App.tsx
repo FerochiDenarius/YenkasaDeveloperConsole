@@ -73,7 +73,7 @@ function Login({ config, onConfigure, onLoggedIn }: { config: Config; onConfigur
   const [busy, setBusy] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetMessage, setResetMessage] = useState('');
-  const [version, setVersion] = useState('v0.1.0');
+  const [version, setVersion] = useState('v0.1.1');
   useEffect(() => { window.developerConsole.appInfo().then(info => setVersion(`v${info.version}`)); }, []);
   async function submit(event: FormEvent) {
     event.preventDefault(); setError('');
