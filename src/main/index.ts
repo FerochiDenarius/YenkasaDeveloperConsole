@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron';
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
 import WebSocket from 'ws';
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { isValidSupabaseUrl, normalizeSupabaseUrl } from '../shared/validation';
 import type { DashboardFilters } from '../shared/dashboard';
@@ -58,7 +58,9 @@ async function testConnection(projectUrl: string, publishableKey: string) {
   const key = publishableKey.trim();
   if (!isValidSupabaseUrl(url)) throw new Error('Enter a valid Supabase project URL.');
   if (!key) throw new Error('Enter the Supabase publishable/anon key.');
-  const response = await fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } });
+  if (key.startsWith('sb_secret_')) throw new Error('Use a publishable or anon key, not a secret key.');
+  if (key.split('.').length === 3) { try { const payload = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString('utf8')); if (payload.role !== 'anon') throw new Error('Use an anon key, not a privileged key.'); } catch { throw new Error('Use a valid anon or publishable key.'); } }
+  const response = await fetch(`${url}/auth/v1/settings`, { headers: { apikey: key }, redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error(`Supabase connection failed (${response.status}).`);
   return { ok: true, projectUrl: url };
 }
@@ -67,7 +69,14 @@ function saveConfig(projectUrl: string, publishableKey: string): PublicConfig {
   if (!safeStorage.isEncryptionAvailable()) throw new Error('Operating-system credential storage is unavailable.');
   const encrypted = safeStorage.encryptString(publishableKey.trim()).toString('base64');
   const stored: StoredConfig = { projectUrl: normalizeSupabaseUrl(projectUrl), publishableKeyEncrypted: encrypted, savedAt: new Date().toISOString() };
-  writeFileSync(configPath(), JSON.stringify(stored), { mode: 0o600 });
+  const temporary = configPath() + '.tmp';
+  writeFileSync(temporary, JSON.stringify(stored), { mode: 0o600 });
+  try {
+    // Remove persisted credentials before switching projects; fail closed if removal fails.
+    if (existsSync(sessionPath())) unlinkSync(sessionPath());
+    renameSync(temporary, configPath());
+  } catch (error) { try { unlinkSync(temporary); } catch { /* best effort */ } throw error; }
+  clearSession();
   client = null;
   return { configured: true, projectUrl: stored.projectUrl, savedAt: stored.savedAt };
 }
