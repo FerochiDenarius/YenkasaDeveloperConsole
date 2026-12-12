@@ -3,3 +3,6 @@ verify_jwt = false
 
 [functions.developer-login]
 verify_jwt = false
+
+[functions.licensing-identity]
+verify_jwt = false

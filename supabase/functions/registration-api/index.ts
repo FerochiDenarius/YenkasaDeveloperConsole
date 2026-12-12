@@ -1,3 +1,4 @@
+import { verifyInstallation } from '../_shared/beverage-licensing.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.47.10';
 
 const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
@@ -221,39 +222,6 @@ async function feedback(request: Request, payload: any) {
   }).select('id,report_reference').single();
   if (error) return json({ error: 'Feedback could not be saved. Please try again later.' }, 400);
   return json({ accepted: true, report_id: report.id, report_reference: report.report_reference });
-}
-
-// Read-only identity verification. Licensing remains a separate authority.
-async function verifyInstallation(request: Request, payload: any) {
-  const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
-    status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }
-  });
-  const match = /^Bearer ([a-f0-9-]{73})$/.exec(request.headers.get('authorization') || '');
-  const requestedId = payload?.installation_id;
-  if (!match || typeof requestedId !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(requestedId))
-    return reply({ error: 'unauthorized' }, 401);
-  const { data: credential, error } = await supabase.from('registration_credentials')
-    .select('installation_id,revoked_at,expires_at').eq('credential_hash', await sha256(match[1])).maybeSingle();
-  if (error) return reply({ error: 'verification unavailable' }, 503);
-  if (!credential || credential.revoked_at || (credential.expires_at && !(Date.parse(credential.expires_at) > Date.now())))
-    return reply({ error: 'unauthorized' }, 401);
-  const limit = await supabase.rpc('consume_telemetry_rate_limit', {
-    p_key: 'licensing-verification:' + credential.installation_id, p_limit: 30, p_window_seconds: 60
-  });
-  if (limit.error) return reply({ error: 'verification unavailable' }, 503);
-  if (limit.data !== true) return reply({ error: 'rate limited' }, 429);
-  const installation = await supabase.from('registered_installations')
-    .select('id,installation_key,application_id,company_id,branch_id').eq('id', credential.installation_id).maybeSingle();
-  if (installation.error) return reply({ error: 'verification unavailable' }, 503);
-  const identity = installation.data;
-  if (!identity || identity.installation_key !== requestedId || !identity.company_id || !identity.branch_id)
-    return reply({ error: 'unauthorized' }, 401);
-  const application = await supabase.from('applications').select('application_key,is_active').eq('id', identity.application_id).maybeSingle();
-  if (application.error) return reply({ error: 'verification unavailable' }, 503);
-  if (!application.data?.is_active) return reply({ error: 'unauthorized' }, 401);
-  return reply({ installation_id: identity.installation_key, central_installation_id: identity.id,
-    central_company_id: identity.company_id, central_branch_id: identity.branch_id,
-    application_key: application.data.application_key });
 }
 
 Deno.serve(async (request) => {
